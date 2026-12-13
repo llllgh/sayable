@@ -21,6 +21,7 @@ import { viewRecommendations } from './recommendations.js';
 import { viewRoleplay } from './roleplay.js';
 import { viewVocabulary } from './vocabulary.js';
 import { viewProblems, viewProblemPractice } from './problems.js';
+import { weeklyReadingEnabled } from './weekly-config.js';
 import { initNetwork } from '../src/platform/network.ts';
 import { initializePlatform } from '../src/platform/lifecycle.ts';
 import { processOutbox } from '../src/outbox.ts';
@@ -39,7 +40,7 @@ async function start() {
     throw error;
   }
 
-const weeklyReading = import.meta.env.DEV ? await import('./weekly-reading.js') : null;
+const weeklyReading = weeklyReadingEnabled ? await import('./weekly-reading.js') : null;
 const ROUTES = {
   home: viewHome, capture: viewCapture, compress: viewCompress,
   preflight: viewPreflight, library: viewLibrary,
@@ -116,8 +117,12 @@ $$('#tabbar .tab-destination').forEach(t => t.addEventListener('click', () => go
 $('#global-capture').addEventListener('click', () => {
   openQuickCapture();
 });
-$('#btn-settings').addEventListener('click', () => settingsSheet(refreshChip));
-$('#mode-chip').addEventListener('click', () => settingsSheet(refreshChip));
+function refreshSettings() {
+  refreshChip();
+  if (app.dataset.route === 'weekly') void weeklyReading?.viewWeeklyReading(app);
+}
+$('#btn-settings').addEventListener('click', () => settingsSheet(refreshSettings));
+$('#mode-chip').addEventListener('click', () => settingsSheet(refreshSettings));
 $$('#sheet [data-close]').forEach(el => el.addEventListener('click', closeSheet));
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 window.addEventListener('hashchange', () => {
@@ -140,7 +145,7 @@ if (initialHash.startsWith('drill/')) {
   go(initialHash || 'home');
 }
 
-if (!S.state.settings.onboarded && !(import.meta.env.DEV && initialHash === 'weekly')) {
+if (!S.state.settings.onboarded && !(weeklyReadingEnabled && initialHash === 'weekly')) {
   onboardingSheet(refreshChip);
 }
 

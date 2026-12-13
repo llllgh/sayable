@@ -371,7 +371,11 @@ public class CloudSpeechPlugin extends Plugin {
         }
     }
 
-    private byte[] buildFullRequest() throws IOException, JSONException {
+    static byte[] buildFullRequest() throws IOException, JSONException {
+        return buildFullRequest(false);
+    }
+
+    static byte[] buildFullRequest(boolean narration) throws IOException, JSONException {
         JSONObject audio = new JSONObject()
             .put("format", "pcm")
             .put("codec", "raw")
@@ -381,7 +385,7 @@ public class CloudSpeechPlugin extends Plugin {
         JSONObject request = new JSONObject()
             .put("model_name", "bigmodel")
             .put("enable_nonstream", true)
-            .put("enable_itn", true)
+            .put("enable_itn", !narration)
             .put("enable_punc", true)
             .put("enable_ddc", false)
             .put("show_utterances", true)
@@ -389,6 +393,7 @@ public class CloudSpeechPlugin extends Plugin {
             .put("show_volume", true)
             .put("result_type", "full")
             .put("end_window_size", 600);
+        if (narration) audio.put("language", "en-US");
         JSONObject payload = new JSONObject()
             .put("user", new JSONObject().put("uid", UUID.randomUUID().toString()))
             .put("audio", audio)
@@ -402,11 +407,11 @@ public class CloudSpeechPlugin extends Plugin {
         );
     }
 
-    private byte[] buildAudioRequest(byte[] audio, boolean last) throws IOException {
+    static byte[] buildAudioRequest(byte[] audio, boolean last) throws IOException {
         return frame(0x2, last ? 0x2 : 0x0, 0x0, 0x1, gzip(audio));
     }
 
-    private byte[] frame(
+    private static byte[] frame(
         int messageType,
         int flags,
         int serialization,
@@ -424,6 +429,30 @@ public class CloudSpeechPlugin extends Plugin {
     }
 
     private void parseServerFrame(byte[] data) throws IOException, JSONException {
+        SpeechFrame frame = decodeServerFrame(data);
+        if (frame.code != 0) {
+            fail(frame.message, frame.code, null);
+        } else if (frame.result != null) {
+            emitResult(frame.result, frame.last);
+            if (frame.last) finishSession(false);
+        }
+    }
+
+    static class SpeechFrame {
+        final JSONObject result;
+        final boolean last;
+        final int code;
+        final String message;
+
+        SpeechFrame(JSONObject result, boolean last, int code, String message) {
+            this.result = result;
+            this.last = last;
+            this.code = code;
+            this.message = message;
+        }
+    }
+
+    static SpeechFrame decodeServerFrame(byte[] data) throws IOException, JSONException {
         if (data.length < 8) throw new IOException("语音响应长度不足");
         int headerSize = (data[0] & 0x0f) * 4;
         int messageType = (data[1] >> 4) & 0x0f;
@@ -439,10 +468,9 @@ public class CloudSpeechPlugin extends Plugin {
             offset += 4;
             byte[] payload = slice(data, offset, size);
             if (compression == 0x1) payload = gunzip(payload);
-            fail(new String(payload, StandardCharsets.UTF_8), errorCode, null);
-            return;
+            return new SpeechFrame(null, false, errorCode, new String(payload, StandardCharsets.UTF_8));
         }
-        if (messageType != 0x09) return;
+        if (messageType != 0x09) return new SpeechFrame(null, false, 0, "");
 
         int sequence = 0;
         if (flags == 0x1 || flags == 0x3) {
@@ -458,13 +486,11 @@ public class CloudSpeechPlugin extends Plugin {
             : new JSONObject(new String(payload, StandardCharsets.UTF_8));
         int code = json.has("code") ? json.optInt("code") : json.optInt("status_code");
         if (code != 0 && code != 1000 && code != SUCCESS_CODE) {
-            fail(json.optString("message", "云端语音识别失败"), code, null);
-            return;
+            return new SpeechFrame(null, false, code, json.optString("message", "云端语音识别失败"));
         }
 
         boolean last = flags == 0x2 || flags == 0x3 || sequence < 0;
-        emitResult(json, last);
-        if (last) finishSession(false);
+        return new SpeechFrame(json, last, 0, "");
     }
 
     private void emitResult(JSONObject payload, boolean lastFrame) throws JSONException {

@@ -12,7 +12,6 @@ export interface ServiceProfile {
     asrResourceId: string;
     ttsUrl: string;
     ttsResourceId: string;
-    ttsAppKey?: string;
     defaultVoice: string;
   };
 }
@@ -46,7 +45,6 @@ export const SERVICE_PROFILES: Record<ServiceRegion, ServiceProfile> = {
       asrResourceId: 'volc.seedasr.sauc.duration',
       ttsUrl: 'https://voice.ap-southeast-1.bytepluses.com/api/v3/tts/unidirectional',
       ttsResourceId: 'seed-tts-2.0',
-      ttsAppKey: '',
       defaultVoice: 'en_female_dacey_uranus_bigtts',
     },
   },

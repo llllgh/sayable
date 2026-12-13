@@ -280,10 +280,6 @@ export async function synthesizeCloudSpeech(options: {
       'X-Api-Resource-Id': options.profile.speech.ttsResourceId,
       'X-Api-Request-Id': requestId(),
     };
-    if (options.profile.speech.ttsAppKey) {
-      headers['X-Api-App-Key'] = options.profile.speech.ttsAppKey;
-    }
-
     const response = await CapacitorHttp.request({
       method: 'POST',
       url: options.profile.speech.ttsUrl,

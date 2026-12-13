@@ -16,6 +16,7 @@ import {
   hasSpecificReviewCue,
 } from '../src/core/review-cue.ts';
 import { canStartRoleplay } from './roleplay.js';
+import { weeklyReadingEnabled } from './weekly-config.js';
 import {
   chooseTodayMode,
   createReviewGroup,
@@ -583,7 +584,7 @@ export function todayModeHTML(activeMode) {
     <button type="button" role="tab" data-today-mode="recommendation" aria-selected="${activeMode === 'recommendation'}" class="${activeMode === 'recommendation' ? 'on' : ''}">
       <strong>今日推荐</strong><span>${recommendationModeLabel(progress)}</span>
     </button>
-  </div>${import.meta.env.DEV ? '<a class="btn btn-ghost weekly-entry" href="#weekly">继续精读 <span aria-hidden="true">→</span></a>' : ''}`;
+  </div>${weeklyReadingEnabled ? '<a class="btn btn-ghost weekly-entry" href="#weekly">继续精读 <span aria-hidden="true">→</span></a>' : ''}`;
 }
 
 export function bindTodayModeControls(root) {

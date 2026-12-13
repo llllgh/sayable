@@ -1,7 +1,8 @@
 node_modules/
 .DS_Store
 .env
-.env.local
+.env.*
+!.env.example
 .trae-html-share-packages/
 docs/branding/
 docs/reviews/

@@ -66,3 +66,28 @@ export async function weeklyHash(text) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(bytes)].map(v => v.toString(16).padStart(2, '0')).join('');
 }
+
+const tokens = text => (String(text || '').toLowerCase().match(/[a-z0-9]+(?:['’][a-z]+)?/g) || [])
+  .map(word => word.replaceAll('’', "'"));
+
+export function alignWeeklyNarration({ text, sentences, duration, result }) {
+  const expected = tokens(text).join(' ');
+  if (!expected || expected !== tokens(result?.text).join(' ')) {
+    throw new Error('旁白转写和原文未对上，请重新生成本段');
+  }
+  const marks = (result.utterances || []).flatMap(utterance => utterance.words || [])
+    .flatMap(word => tokens(word.text || word.word).map(token => ({
+      token, start: Number(word.start_time) / 1000, end: Number(word.end_time) / 1000,
+    })));
+  if (marks.map(mark => mark.token).join(' ') !== expected) return [];
+  let offset = 0;
+  const timings = sentences.map(sentence => {
+    const count = tokens(sentence).length;
+    const first = marks[offset];
+    offset += count;
+    return [first?.start, marks[offset - 1]?.end];
+  });
+  if (!timings.every(([start, end], i) => Number.isFinite(start) && Number.isFinite(end)
+    && start >= 0 && end > start && end <= duration + 0.1 && (!i || start >= timings[i - 1][1]))) return [];
+  return [0, ...timings.slice(1).map(([start], i) => (start + timings[i][1]) / 2), duration];
+}

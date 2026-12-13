@@ -1,11 +1,12 @@
 import { $, esc, toast } from './ui.js';
 import { addItem } from './store.js';
 import { parseWeeklySource, weeklyHash } from './weekly-source.js';
+import { nativeWeeklyReading, weeklyConfig, weeklySettings } from './weekly-config.js';
+import { nativeWeeklyAudioMeta, nativeWeeklyFocus, nativeWeeklyNarration, nativeWeeklySpeak } from './weekly-native.js';
 import './weekly-reading.css';
 
 const api = '/__weekly/';
 const storageKey = 'locue-weekly-pilot-v1';
-const prepared = new Map();
 const metadata = new Map();
 const narrationTasks = new Map();
 const speechCache = new Map();
@@ -80,11 +81,26 @@ export async function viewWeeklyReading(app) {
   window.addEventListener('pagehide', save, { signal: lifetime.signal });
   dispose = () => { save(); lifetime.abort(); stopSpeech(); stopNarration(); };
 
+  if (nativeWeeklyReading) {
+    let config;
+    try { config = await weeklyConfig(); } catch {
+      if (alive()) app.innerHTML = '<div class="view"><h1>每周精读</h1><p>无法读取本机配置，请重试。</p></div>';
+      return;
+    }
+    if (!alive()) return;
+    if (!config.arkApiKey || !config.speechApiKey) {
+      const missing = [!config.arkApiKey ? '方舟 API Key' : '', !config.speechApiKey ? '语音 API Key' : ''].filter(Boolean).join('、');
+      app.innerHTML = `<div class="view weekly-reading"><h1>每周精读</h1><p>请填写${missing}后开始精读。</p>
+        <button type="button" class="btn btn-pri" id="weekly-configure">填写精读配置</button></div>`;
+      $('#weekly-configure', app).onclick = () => weeklySettings(() => { if (alive()) void viewWeeklyReading(app); });
+      return;
+    }
+  }
   try {
     if (state.custom && state.mode === 'custom') {
       episode = parseWeeklySource(state.custom);
       key = await weeklyHash(state.custom);
-    } else {
+    } else if (!nativeWeeklyReading) {
       episode = await request('episode', { signal: lifetime.signal });
     }
   } catch (error) {
@@ -104,7 +120,10 @@ export async function viewWeeklyReading(app) {
   async function loadMeta(p) {
     const id = await weeklyHash(p.text);
     if (!metadata.has(id)) {
-      try { metadata.set(id, await request(`meta/${id}`)); } catch { /* Not prepared yet. */ }
+      try {
+        const value = nativeWeeklyReading ? await nativeWeeklyAudioMeta(id) : await request(`meta/${id}`);
+        if (value) metadata.set(id, value);
+      } catch { /* Not prepared yet. */ }
     }
     return metadata.get(id) || null;
   }
@@ -129,7 +148,7 @@ export async function viewWeeklyReading(app) {
       audioContext ??= new AudioContext();
       await audioContext.resume();
       if (!active()) return;
-      let scheduledUntil = 0;
+      let scheduledUntil = 0, complete = false;
       const chunks = [];
       function schedule(bytes) {
         if (!active() || bytes.byteLength < 2) return;
@@ -145,7 +164,7 @@ export async function viewWeeklyReading(app) {
         node.onended = () => {
           voiceNodes.delete(node);
           node.disconnect();
-          if (active() && !voiceNodes.size) updateVoiceStatus('朗读完成');
+          if (active() && complete && !voiceNodes.size) updateVoiceStatus('朗读完成');
         };
         const when = Math.max(audioContext.currentTime + 0.035, scheduledUntil);
         node.start(when);
@@ -153,7 +172,18 @@ export async function viewWeeklyReading(app) {
         updateVoiceStatus('正在朗读');
       }
       if (speechCache.has(text)) {
+        complete = true;
         speechCache.get(text).forEach(schedule);
+        return;
+      }
+      if (nativeWeeklyReading) {
+        await nativeWeeklySpeak(text, task.signal, bytes => { chunks.push(bytes); schedule(bytes); });
+        if (!active()) return;
+        if (!chunks.length) throw new Error('朗读没有返回音频，可以重试');
+        complete = true;
+        if (!voiceNodes.size) updateVoiceStatus('朗读完成');
+        if (speechCache.size >= 6) speechCache.delete(speechCache.keys().next().value);
+        speechCache.set(text, chunks);
         return;
       }
       const response = await fetch(api + 'speak', { ...post({ text }), signal: task.signal });
@@ -180,6 +210,8 @@ export async function viewWeeklyReading(app) {
       } finally { reader.releaseLock(); }
       if (!active()) return;
       if (!chunks.length || !final) throw new Error('朗读没有完整返回，可以重试');
+      complete = true;
+      if (!voiceNodes.size) updateVoiceStatus('朗读完成');
       if (speechCache.size >= 6) speechCache.delete(speechCache.keys().next().value);
       speechCache.set(text, chunks);
     } catch (error) {
@@ -210,7 +242,7 @@ export async function viewWeeklyReading(app) {
     const cursor = progress();
     const bounds = !full && cursor.mode === 'sentence' && meta.cuts?.length === p.sentences.length + 1
       ? [meta.cuts[cursor.sentence], meta.cuts[cursor.sentence + 1]] : [0, meta.duration];
-    const audio = mountedAudio = new Audio(`${api}audio/${meta.id}`);
+    const audio = mountedAudio = new Audio(meta.audioUrl || `${api}audio/${meta.id}`);
     audio.preload = 'auto';
     audio.currentTime = full ? Math.min(cursor.fullTime || 0, Math.max(0, meta.duration - 0.2)) : bounds[0];
     const finish = () => {
@@ -284,7 +316,7 @@ export async function viewWeeklyReading(app) {
   async function prepare(p, id) {
     const currentNotice = () => alive() && current()?.text === p.text;
     if (!narrationTasks.has(id)) {
-      narrationTasks.set(id, request('narration', post(p)).then(meta => {
+      narrationTasks.set(id, (nativeWeeklyReading ? nativeWeeklyNarration(p) : request('narration', post(p))).then(meta => {
         metadata.set(id, meta);
         return meta;
       }).finally(() => narrationTasks.delete(id)));
@@ -391,7 +423,7 @@ export async function viewWeeklyReading(app) {
       </section>
       <footer class="weekly-footer">
         <button type="button" id="weekly-full" class="btn-text">连续播放</button>
-        ${key !== 'episode-01' ? '<button class="btn-text" id="weekly-first">回到首期</button>' : ''}
+        ${!nativeWeeklyReading && key !== 'episode-01' ? '<button class="btn-text" id="weekly-first">回到首期</button>' : ''}
       </footer>
     </article>`;
     renderControls();
@@ -418,7 +450,7 @@ export async function viewWeeklyReading(app) {
     on('focus', async e => {
       e.currentTarget.disabled = true;
       $('#weekly-focus-status', app).textContent = '正在提取…';
-      try { state.focus[id] = await request('focus', post(p)); save(); if (isCurrent(token)) { stopNarration(); playerState = 'idle'; continuous = false; void render(); } }
+      try { state.focus[id] = await (nativeWeeklyReading ? nativeWeeklyFocus(p) : request('focus', post(p))); save(); if (isCurrent(token)) { stopNarration(); playerState = 'idle'; continuous = false; void render(); } }
       catch (error) { if (isCurrent(token)) { $('#weekly-focus-status', app).textContent = error.message; $('#weekly-focus', app).disabled = false; } }
     });
     function usePhrase(value) {

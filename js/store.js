@@ -17,6 +17,8 @@ import {
   writeLocalLog,
 } from '../src/storage/database.ts';
 import { createDailyBackup, exportSnapshot } from '../src/storage/backup.ts';
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
 import {
   clearApiKey,
   clearProfileCredentials,
@@ -509,6 +511,10 @@ export async function resetAll() {
   await clearPersistedState();
   await clearProfileCredentials();
   localStorage.removeItem(KEY);
+  localStorage.removeItem('locue-weekly-pilot-v1');
+  if (Capacitor.getPlatform() === 'android') {
+    await Filesystem.rmdir({ directory: Directory.Data, path: 'weekly-reading', recursive: true }).catch(() => {});
+  }
 }
 
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);

@@ -5,6 +5,7 @@ import * as S from './store.js';
 import * as L from './llm.js';
 import * as SP from './speech.js';
 import { createIcons, Eye, EyeOff } from 'lucide';
+import { nativeWeeklyReading, weeklySettings } from './weekly-config.js';
 import { esc, skel, $, $$, toast, openSheet, closeSheet, ago, inWords, words, ladderHTML, srcPill, thinking } from './ui.js';
 import { go, drillCard, cueFor, itemSheet, openQuickCapture } from './views.js';
 import {
@@ -1246,7 +1247,9 @@ export function onboardingSheet(onReady) {
       <small id="ob-speech-key-help">${serviceRegion ? esc(getServiceProfile(serviceRegion).speech.keyHelp) : '选择区域后显示对应的语音服务。'}</small>
     </label>
     <button class="btn btn-pri btn-blk" id="ob-test">全部测试并进入</button>
-    <p class="tiny zh" id="ob-result" aria-live="polite" style="margin-top:10px">模型与语音通常使用不同的 Key；语音 Key 同时用于 ASR 和 TTS。</p>`, () => {
+    <p class="tiny zh" id="ob-result" aria-live="polite" style="margin-top:10px">${nativeWeeklyReading
+      ? '方舟 Key 也用于 Seed Audio 1.5 旁白。语音 Key 用于语音识别和 TTS 3.0。'
+      : '模型与语音通常使用不同的 Key；语音 Key 同时用于 ASR 和 TTS。'}</p>`, () => {
     bindSecretVisibility();
     const updateProviderFields = async () => {
       const select = $('#ob-provider');
@@ -1371,6 +1374,10 @@ export function settingsSheet(onChange) {
       <span><strong>学习偏好</strong><small>英语水平、常用场景与表达目标</small></span>
       <svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
     </button>
+    ${nativeWeeklyReading ? `<button type="button" class="settings-profile" id="settings-weekly">
+      <span><strong>精读语音配置</strong><small>方舟 Key 用于文章旁白，语音 Key 用于即时朗读</small></span>
+      <svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+    </button>` : ''}
     <div class="card ${S.isLive() ? 'acc' : 'warm'}" style="margin-bottom:16px">
       <p class="zh" style="font-weight:600">${S.isLive() ? '模型已接入' : '尚未接入模型'}</p>
       <p class="tiny zh" style="margin-top:5px">${S.isLive()
@@ -1457,6 +1464,7 @@ export function settingsSheet(onChange) {
     <p class="tiny zh" style="margin-top:9px">模型与语音请求从设备直接发送到所选服务；学习记录只保存在本机。</p>`, () => {
     bindSecretVisibility();
     $('#settings-profile').addEventListener('click', profileSheet);
+    $('#settings-weekly')?.addEventListener('click', () => weeklySettings(onChange));
     let voiceMode = s.voiceMode === 'cloud' ? 'cloud' : 'system';
     let selectedTextProviderId = textProvider.id;
     let savedLlmApiKey = s.apiKey;
