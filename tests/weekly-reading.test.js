@@ -46,7 +46,7 @@ describe('weekly narration alignment', () => {
   const sentences = ['Try again.', 'It worked.'];
   it('cuts the original track between checked sentences', () => {
     const words = ['Try', 'again', 'It', 'worked'].map((text, i) => ({
-      text, start_time: i * 800, end_time: i * 800 + 400,
+      text, start_time: i === 0 ? undefined : i * 800, end_time: i * 800 + 400,
     }));
     expect(alignWeeklyNarration({ text, sentences, duration: 3, result: { text, utterances: [{ words }] } })).toEqual([0, 1.4, 3]);
   });

@@ -35,7 +35,6 @@ public class WeeklyVoicePlugin extends Plugin {
     private static final int MAX_WAV_BYTES = 12_000_000;
     private static final int ASR_PACKET = 6400;
     private static final int MAX_PCM_BYTES = 59 * 32_000;
-    private static final String VOICE = "multi_male_ryan_v3_uranus_bigtts";
     private final OkHttpClient http = new OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false)
         .connectTimeout(10, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS)
@@ -59,12 +58,13 @@ public class WeeklyVoicePlugin extends Plugin {
         try {
             boolean overseas = global(call);
             String host = overseas ? "voice.ap-southeast-1.bytepluses.com" : "voice.cn-beijing.volces.com";
+            String voice = overseas ? "multi_male_ryan_v3_uranus_bigtts" : "multi_male_jamie_v3_uranus_bigtts";
             JSONObject body = new JSONObject().put("text", text)
                 .put("model_id", overseas ? "dola-seed-tts-3.0" : "doubao-seed-tts-3.0")
                 .put("language_code", "en")
                 .put("output_format", new JSONObject().put("format", "pcm").put("sample_rate", 24_000));
             Request request = new Request.Builder()
-                .url("https://" + host + "/api/v3/text-to-speech/" + VOICE + "/streaming")
+                .url("https://" + host + "/api/v3/text-to-speech/" + voice + "/streaming")
                 .header("X-Api-Key", key)
                 .post(RequestBody.create(body.toString(), MediaType.get("application/json")))
                 .build();

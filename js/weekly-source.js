@@ -81,11 +81,12 @@ export function alignWeeklyNarration({ text, sentences, duration, result }) {
     })));
   if (marks.map(mark => mark.token).join(' ') !== expected) return [];
   let offset = 0;
-  const timings = sentences.map(sentence => {
+  const timings = sentences.map((sentence, index) => {
     const count = tokens(sentence).length;
     const first = marks[offset];
     offset += count;
-    return [first?.start, marks[offset - 1]?.end];
+    // The service omits start_time when the first word begins at zero.
+    return [index === 0 ? 0 : first?.start, marks[offset - 1]?.end];
   });
   if (!timings.every(([start, end], i) => Number.isFinite(start) && Number.isFinite(end)
     && start >= 0 && end > start && end <= duration + 0.1 && (!i || start >= timings[i - 1][1]))) return [];
