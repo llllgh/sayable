@@ -5,6 +5,7 @@ node_modules/
 .trae-html-share-packages/
 docs/branding/
 docs/reviews/
+.locue-weekly/
 www/
 coverage/
 android/.gradle/

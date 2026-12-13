@@ -39,6 +39,7 @@ async function start() {
     throw error;
   }
 
+const weeklyReading = import.meta.env.DEV ? await import('./weekly-reading.js') : null;
 const ROUTES = {
   home: viewHome, capture: viewCapture, compress: viewCompress,
   preflight: viewPreflight, library: viewLibrary,
@@ -47,9 +48,11 @@ const ROUTES = {
   problems: viewProblems,
   'problem-practice': viewProblemPractice,
   recommend: viewRecommendations,
+  ...(weeklyReading ? { weekly: weeklyReading.viewWeeklyReading } : {}),
 };
 
 function go(route, arg) {
+  weeklyReading?.leaveWeeklyReading();
   closeSheet();
   saveLibraryPosition();
   if (route === 'roleplay' && arg) {
@@ -59,7 +62,7 @@ function go(route, arg) {
   const r = ROUTES[route] ? route : 'home';
   app.dataset.route = r;
   if (location.hash.slice(1) !== r) history.replaceState(null, '', '#' + r);
-  const activeTab = ['home', 'recommend'].includes(r) ? 'home' : 'library';
+  const activeTab = ['home', 'recommend', 'weekly'].includes(r) ? 'home' : 'library';
   $$('#tabbar .tab').forEach(t => {
     const active = t.classList.contains('tab-destination')
       && t.dataset.route === activeTab;
@@ -74,6 +77,7 @@ function go(route, arg) {
 bindRouter(go);
 
 function openDrill(itemId, answer = '') {
+  weeklyReading?.leaveWeeklyReading();
   closeSheet();
   app.dataset.route = 'drill';
   history.replaceState(null, '', '#drill/' + encodeURIComponent(itemId));
@@ -88,6 +92,7 @@ function openDrill(itemId, answer = '') {
 }
 
 function openRoleplay(itemId) {
+  weeklyReading?.leaveWeeklyReading();
   closeSheet();
   app.dataset.route = 'roleplay';
   history.replaceState(null, '', '#roleplay/' + encodeURIComponent(itemId));
@@ -135,7 +140,7 @@ if (initialHash.startsWith('drill/')) {
   go(initialHash || 'home');
 }
 
-if (!S.state.settings.onboarded) {
+if (!S.state.settings.onboarded && !(import.meta.env.DEV && initialHash === 'weekly')) {
   onboardingSheet(refreshChip);
 }
 
@@ -153,7 +158,7 @@ await initializePlatform({
   closeOverlay: closeSheet,
 });
 
-if (!Capacitor.isNativePlatform() && 'serviceWorker' in navigator) {
+if (!import.meta.env.DEV && !Capacitor.isNativePlatform() && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 }

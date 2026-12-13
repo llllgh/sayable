@@ -1,7 +1,9 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
+import { weeklyReadingLocal } from './scripts/weekly-reading-local.js';
 
-export default defineConfig(() => {
+export default defineConfig(({ command, mode }) => {
   return {
+    plugins: command === 'serve' ? [weeklyReadingLocal(process.cwd(), loadEnv(mode, process.cwd(), ''))] : [],
     publicDir: 'public',
     build: {
       outDir: 'www',
@@ -11,6 +13,12 @@ export default defineConfig(() => {
     },
     server: {
       host: '0.0.0.0',
+      fs: {
+        deny: [
+          '.env', '.env.*', '*.{crt,pem,keystore,jks,p12,pfx}', '**/.git/**',
+          '**/.locue-weekly/**', '**/docs/reviews/**', '**/docs/branding/**',
+        ],
+      },
     },
   };
 });

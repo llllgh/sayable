@@ -1,0 +1,26 @@
+.weekly-reading{max-width:720px;margin-inline:auto}
+.weekly-header,.weekly-position,.weekly-pages,.weekly-footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.weekly-header{align-items:flex-start;margin:8px 0 20px}
+.weekly-header h1{font-size:clamp(23px,5vw,32px);line-height:1.16;text-wrap:balance}
+.weekly-header>button{flex:none}
+.weekly-eyebrow{color:var(--acc-d);font-size:13px;font-weight:650;margin-bottom:8px}
+.weekly-chapters{display:flex;align-items:center;gap:10px;color:var(--fg-2);margin:0 0 16px}
+.weekly-chapters select{flex:1;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-m);padding:8px}
+.weekly-practice{border-block:1px solid var(--line);padding:16px 0}
+.weekly-position{color:var(--fg-2);font-size:13px;margin-bottom:12px}
+.weekly-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.weekly-loop{display:flex;align-items:center;gap:4px;margin-left:3px;min-height:36px}
+.weekly-loop input{accent-color:var(--acc)}
+.weekly-reading details{padding:12px 0}
+.weekly-reading summary{color:var(--acc-d);font-weight:650;cursor:pointer;padding:4px 0}
+.weekly-text{margin:9px 0;line-height:1.7;font-size:17px;user-select:text}
+.weekly-mark{display:inline;color:var(--acc-d);text-decoration:underline;text-underline-offset:3px;background:var(--acc-bg);border-radius:3px}
+.weekly-point{padding:8px 0;color:var(--fg-2)}
+.weekly-output,.weekly-import{display:grid;gap:8px;padding:16px 0}
+.weekly-output label,.weekly-import label{font-weight:650}
+.weekly-reading textarea{padding:10px 12px;background:var(--surface);border:1px solid var(--line-2);border-radius:var(--r-m);width:100%;resize:vertical}
+.weekly-note{color:var(--fg-2);font-size:13px}
+.weekly-note:not(:empty){margin-top:6px}
+.weekly-footer{border-top:1px solid var(--line);padding-top:10px}
+.weekly-reading button:disabled{opacity:.46;cursor:default}
+.weekly-entry{text-decoration:none;justify-content:space-between;display:flex}
