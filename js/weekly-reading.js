@@ -54,6 +54,7 @@ export async function viewWeeklyReading(app) {
   const alive = () => !lifetime.signal.aborted && app.dataset.route === 'weekly';
   const state = lastPositions ??= load();
   const voiceNodes = new Set();
+  const observedNarrations = new Set();
   let mountedAudio, stopTimeTimer, speakAbort, version = 0;
   let episode, key = 'episode-01', selected, notice = '', continuous = false, playerState = 'idle';
   state.progress ??= {};
@@ -313,21 +314,30 @@ export async function viewWeeklyReading(app) {
     void render();
   }
 
-  async function prepare(p, id) {
-    const currentNotice = () => alive() && current()?.text === p.text;
-    if (!narrationTasks.has(id)) {
-      narrationTasks.set(id, (nativeWeeklyReading ? nativeWeeklyNarration(p) : request('narration', post(p))).then(meta => {
+  function observeNarration(p, task) {
+    if (observedNarrations.has(task)) return;
+    observedNarrations.add(task);
+    const update = message => {
+      observedNarrations.delete(task);
+      if (!alive() || current()?.text !== p.text) return;
+      notice = message;
+      void render();
+    };
+    void task.then(() => update('旁白已就绪'), error => update(error.message || '旁白生成失败，请重试'));
+  }
+
+  function prepare(p, id) {
+    let task = narrationTasks.get(id);
+    if (!task) {
+      task = (nativeWeeklyReading ? nativeWeeklyNarration(p) : request('narration', post(p))).then(meta => {
         metadata.set(id, meta);
         return meta;
-      }).finally(() => narrationTasks.delete(id)));
+      }).finally(() => narrationTasks.delete(id));
+      narrationTasks.set(id, task);
     }
-    if (currentNotice()) { notice = '正在准备旁白，可以先读原文。'; renderControls(); }
-    try {
-      await narrationTasks.get(id);
-      if (currentNotice()) { notice = '旁白已就绪'; void render(); }
-    } catch (error) {
-      if (currentNotice()) { notice = error.message; void render(); }
-    }
+    observeNarration(p, task);
+    notice = '正在准备旁白，可以先读原文。';
+    renderControls();
   }
 
   function showImport() {
@@ -375,6 +385,11 @@ export async function viewWeeklyReading(app) {
     const id = await weeklyHash(p.text);
     const meta = await loadMeta(p);
     if (!isCurrent(token)) return;
+    const task = narrationTasks.get(id);
+    if (task) {
+      notice = '正在准备旁白，可以先读原文。';
+      observeNarration(p, task);
+    }
     pos.sentence = Math.min(Math.max(0, pos.sentence), p.sentences.length - 1);
     const focus = state.focus[id] ?? p.focus ?? { phrases: [] };
     const chapterStart = episode.paragraphs.findIndex(x => x.section === p.section);
@@ -394,7 +409,7 @@ export async function viewWeeklyReading(app) {
       <section class="weekly-practice">
         <div class="weekly-position"><span>第 ${pos.index - chapterStart + 1} / ${chapterCount} 段${pos.mode === 'sentence' ? ` · 第 ${pos.sentence + 1} / ${p.sentences.length} 句` : ''}</span><span>${pos.understood[id] ? '✓ 已听懂' : '精听'}</span></div>
         <div class="weekly-actions">
-          ${meta ? `<button type="button" id="weekly-play" class="btn btn-pri">播放</button>` : `<button type="button" id="weekly-prepare" class="btn btn-pri" ${narrationTasks.has(id) ? 'disabled' : ''}>${narrationTasks.has(id) ? '正在准备' : '准备旁白'}</button>`}
+          ${meta ? `<button type="button" id="weekly-play" class="btn btn-pri">播放</button>` : `<button type="button" id="weekly-prepare" class="btn btn-pri" ${task ? 'disabled' : ''}>${task ? '正在准备' : '准备旁白'}</button>`}
           <button type="button" class="btn btn-ghost" id="weekly-mode" ${sentenceEnabled ? '' : 'disabled'}>${pos.mode === 'sentence' ? '切到整段' : '切到单句'}</button>
           <label class="weekly-loop"><input type="checkbox" id="weekly-loop" ${pos.loop !== false ? 'checked' : ''}>循环</label>
         </div>
