@@ -142,3 +142,5 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
 - [`docs/MVP-TODO.md`](docs/MVP-TODO.md)：早期 Android MVP 实施记录，仅作历史参考
 
 提示词质量基线需要把 [`eval/cases.jsonl`](eval/cases.jsonl) 中的占位样例替换为 20 至 30 条真实语料后再建立，避免用合成样例制造虚假的质量结论。
+
+即兴口语技术探索的独立工具见 [`eval/cold-start-speaking/README.md`](eval/cold-start-speaking/README.md)。它用于对照原始错误保留、ASR 参数和归档门禁，不修改应用学习记录；产品范围与未验收条件见 PRD 11.10。

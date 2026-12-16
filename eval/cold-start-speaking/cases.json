@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "description": "Authored diagnostic scripts, NOT human-verified audio ground truth. Error spans use whitespace-independent normalized token offsets [start,end).",
+  "cases": [
+    {"id":"did-bad","family":"auxiliary_base","text":"Last week we didn't knew what the customer wanted.","errors":[{"family":"auxiliary_base","quote":"didn't knew","replacement":"didn't know"}]},
+    {"id":"did-good","family":"auxiliary_base","text":"Last week we didn't know what the customer wanted.","errors":[]},
+    {"id":"embedded-bad","family":"embedded_question","text":"Could you explain why did the deployment fail yesterday?","errors":[{"family":"embedded_question","quote":"why did the deployment fail","replacement":"why the deployment failed"}]},
+    {"id":"embedded-good","family":"embedded_question","text":"Could you explain why the deployment failed yesterday?","errors":[]},
+    {"id":"past-bad","family":"past_tense","text":"Yesterday we arrange another meeting with the customer.","errors":[{"family":"past_tense","quote":"we arrange","replacement":"we arranged"}]},
+    {"id":"past-good","family":"past_tense","text":"Yesterday we arranged another meeting with the customer.","errors":[]},
+    {"id":"third-bad","family":"third_person","text":"Our platform support several deployment options.","errors":[{"family":"third_person","quote":"platform support","replacement":"platform supports"}]},
+    {"id":"third-good","family":"third_person","text":"Our platform supports several deployment options.","errors":[]},
+    {"id":"plural-bad","family":"noun_number","text":"We evaluated three different solution before choosing one.","errors":[{"family":"noun_number","quote":"three different solution","replacement":"three different solutions"}]},
+    {"id":"plural-good","family":"noun_number","text":"We evaluated three different solutions before choosing one.","errors":[]},
+    {"id":"article-bad","family":"articles","text":"We need to build prototype before asking for approval.","errors":[{"family":"articles","quote":"build prototype","replacement":"build a prototype"}]},
+    {"id":"article-good","family":"articles","text":"We need to build a prototype before asking for approval.","errors":[]},
+    {"id":"prep-bad","family":"preposition","text":"The final decision depends of the client's budget.","errors":[{"family":"preposition","quote":"depends of","replacement":"depends on"}]},
+    {"id":"prep-good","family":"preposition","text":"The final decision depends on the client's budget.","errors":[]},
+    {"id":"repair","family":"repair","text":"We didn't knew, sorry, we didn't know the answer. We arranged, I mean, we scheduled another meeting.","errors":[],"note":"Completed self-repair; do not archive the abandoned knew as an unresolved grammar defect."},
+    {"id":"jargon","family":"terminology","text":"Retrieval augmented generation combines a vector database with a large language model. Kubernetes handles container orchestration. Our architecture separates inference latency from total cost of ownership.","errors":[]},
+    {"id":"ellipsis","family":"spoken_ellipsis","text":"Any questions? Not yet. The main concern? Probably latency. Sounds reasonable to me.","errors":[]},
+    {"id":"long","family":"discourse","rate":170,"text":"A project I worked on did not go as planned. We assumed that a better model would solve the customer's problem, but the actual bottleneck was the quality of their internal documents. The prototype looked impressive in a presentation, yet it struggled with real questions from the support team. We changed the plan after reviewing several failed examples with the customer. Instead of replacing the model again, we improved document ownership, access controls, and retrieval. That experience changed how I evaluate artificial intelligence projects. I now start with the business decision the system must support and the evidence it can access. Model quality still matters, but it is only one part of the architecture.","errors":[]}
+  ]
+}
