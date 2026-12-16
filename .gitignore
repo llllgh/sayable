@@ -7,6 +7,7 @@ node_modules/
 docs/branding/
 docs/reviews/
 .locue-weekly/
+/docs/sample.txt
 www/
 coverage/
 android/.gradle/
