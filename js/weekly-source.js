@@ -1,6 +1,46 @@
 const chinese = /[\u3400-\u9fff]/;
 const sectionHeading = /^(\d+)\.\s+(.+)$/;
 const sentenceSegmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
+export const MAX_WEEKLY_SOURCE_CHARACTERS = 500_000;
+const MAX_NARRATION_WORDS = 105;
+const MAX_NARRATION_CHARACTERS = 1000;
+
+export function validateWeeklySource(raw) {
+  if (raw.length > MAX_WEEKLY_SOURCE_CHARACTERS) {
+    throw new Error(`原文共 ${raw.length.toLocaleString('zh-CN')} 字符，超过 500,000 字符上限，请拆成多篇导入`);
+  }
+}
+
+export async function readWeeklySourceFile(file) {
+  if (!/\.(txt|md)$/i.test(file.name)) throw new Error('请选择 .txt 或 .md 文件');
+  if (file.size > MAX_WEEKLY_SOURCE_CHARACTERS * 3 + 3) throw new Error('文件过大，请拆成多篇后导入（每篇最多 500,000 字符）');
+  let raw;
+  try { raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer()); }
+  catch { throw new Error('无法读取文件，请确认文件使用 UTF-8 编码'); }
+  validateWeeklySource(raw);
+  return raw;
+}
+
+function splitLongSentence(text) {
+  const pieces = [];
+  let part = '';
+  for (const word of text.split(/\s+/)) {
+    const next = part ? `${part} ${word}` : word;
+    if (next.length > MAX_NARRATION_CHARACTERS || next.split(/\s+/).length > MAX_NARRATION_WORDS) {
+      if (part) pieces.push(part);
+      part = '';
+    }
+    // Even an unusually long token must fit the narration request.
+    let remainder = word;
+    while (remainder.length > MAX_NARRATION_CHARACTERS) {
+      pieces.push(remainder.slice(0, MAX_NARRATION_CHARACTERS));
+      remainder = remainder.slice(MAX_NARRATION_CHARACTERS);
+    }
+    part = part ? `${part} ${remainder}` : remainder;
+  }
+  if (part) pieces.push(part);
+  return pieces;
+}
 
 function clean(line) {
   return line.replaceAll('&#x20;', ' ').replaceAll('&#39;', "'").replaceAll('&amp;', '&')
@@ -8,15 +48,32 @@ function clean(line) {
 }
 
 export function parseWeeklySource(raw) {
-  const lines = raw.replace(/\r/g, '').trim().split('\n');
-  const title = clean(lines.find(line => /^#\s+(?!#)/.test(line))?.replace(/^#\s+/, '') || '本周文章');
+  const lines = raw.replace(/^\uFEFF/, '').replace(/\r/g, '').trim().split('\n');
+  const titleIndex = lines.findIndex(line => /^#\s+(?!#)/.test(line));
+  const title = clean(lines[titleIndex]?.replace(/^#\s+/, '') || '本周文章');
+  const nextLine = titleIndex >= 0 ? lines.slice(titleIndex + 1).find(line => line.trim()) : '';
+  const titleTranslation = nextLine && /^#\s+(?!#)/.test(nextLine) && chinese.test(nextLine)
+    ? clean(nextLine.replace(/^#\s+/, '')) : '';
   const start = lines.findIndex(line => /^(?:#+\s*)?\**Part II\.\s+The Article\b/i.test(line));
   const end = lines.findIndex((line, i) => i > start && /^(?:#+\s*)?\**Part III\./i.test(line));
   const article = start >= 0 ? lines.slice(start + 1, end >= 0 ? end : undefined) : lines;
   let section = '', sectionNumber = 0;
   const paragraphs = [];
+  const blocks = [];
   let batch = [];
+  let english = [], translation = [];
   function flush() {
+    if (english.length) {
+      blocks.push({ kind: 'paragraph', text: english.join(' '), translation: '' });
+      english = [];
+    }
+    if (translation.length) {
+      const last = blocks.at(-1);
+      const text = translation.join(' ');
+      if (last?.kind === 'paragraph' && last.text && !last.translation) last.translation = text;
+      else blocks.push({ kind: 'paragraph', text: '', translation: text });
+      translation = [];
+    }
     const text = batch.join(' ').replace(/\s+/g, ' ').trim();
     batch = [];
     if (!text) return;
@@ -29,8 +86,11 @@ export function parseWeeklySource(raw) {
     for (const item of sentenceSegmenter.segment(text)) {
       const next = item.segment.trim();
       if (!next) continue;
-      if ([...sentences, next].join(' ').split(/\s+/).length > 105) add();
-      sentences.push(next);
+      for (const piece of splitLongSentence(next)) {
+        const combined = [...sentences, piece].join(' ');
+        if (combined.split(/\s+/).length > MAX_NARRATION_WORDS || combined.length > MAX_NARRATION_CHARACTERS) add();
+        sentences.push(piece);
+      }
     }
     add();
   }
@@ -41,6 +101,12 @@ export function parseWeeklySource(raw) {
       flush();
       const label = clean(content.replace(/^#+\s*/, ''));
       const numbered = sectionHeading.exec(label);
+      if (label !== title && label !== titleTranslation && /[a-zA-Z\u3400-\u9fff]/.test(label)) {
+        const previous = blocks.at(-1);
+        if (chinese.test(label) && previous?.kind === 'heading' && previous.text && !previous.translation) previous.translation = label;
+        else blocks.push({ kind: 'heading', text: chinese.test(label) ? '' : label, translation: chinese.test(label) ? label : '',
+          chapter: Boolean(numbered) || /^#{1,2}\s/.test(content) });
+      }
       if (numbered && !chinese.test(numbered[2])) {
         sectionNumber = Number(numbered[1]);
         section = numbered[2];
@@ -49,17 +115,28 @@ export function parseWeeklySource(raw) {
       }
       continue;
     }
-    if (/^(?:!?\[.*\]\(https?:\/\/|https?:\/\/|\\+\[)/.test(content) || !/[a-zA-Z]/.test(content)
-      || /^(?:\S+\.(?:edu|com|org|fr)|IEEE Xplore)(?:\+\d+)?$/i.test(content) || chinese.test(content)) {
+    const formula = /^\\+\[\s*(.*?)\s*\\+\]$/.exec(content);
+    if (/^(?:!?\[.*\]\(https?:\/\/|https?:\/\/|\\+\[)/.test(content)
+      || /^(?:\S+\.(?:edu|com|org|fr)|IEEE Xplore)(?:\+\d+)?$/i.test(content)) {
       flush();
+      if (formula) blocks.push({ kind: 'formula', text: formula[1] });
       continue;
     }
-    const spoken = clean(content).replace(/\s*\/[ˈˌɑ-ʯ][^/]+\/(?=[\s.,;:]|$)/g, '')
+    if (chinese.test(content)) {
+      if (english.length || batch.length) flush();
+      translation.push(clean(content));
+      continue;
+    }
+    if (!/[a-zA-Z]/.test(content)) { flush(); continue; }
+    if (translation.length) flush();
+    const readable = clean(content);
+    const spoken = readable.replace(/\s*\/[ˈˌɑ-ʯ][^/]+\/(?=[\s.,;:]|$)/g, '')
       .replace(/\\+\(z\\+\)/g, 'z').replace(/\\+\(R\\+\)/g, 'R')
       .replace(/\\+\(\\pi R\^2\\+\)/g, 'pi R squared').replace(/\\+\(\\pi z\^2\\+\)/g, 'pi z squared');
+    if (readable) english.push(readable);
     batch.push(spoken);
   }
-  return { title, paragraphs };
+  return { title, paragraphs, reader: { titleTranslation, blocks } };
 }
 
 export async function weeklyHash(text) {
@@ -73,7 +150,7 @@ const tokens = text => (String(text || '').toLowerCase().match(/[a-z0-9]+(?:['�
 export function alignWeeklyNarration({ text, sentences, duration, result }) {
   const expected = tokens(text).join(' ');
   if (!expected || expected !== tokens(result?.text).join(' ')) {
-    throw new Error('旁白转写和原文未对上，请重新生成本段');
+    throw Object.assign(new Error('旁白转写和原文未对上，请重新生成本段'), { code: 'WEEKLY_NARRATION_MISMATCH' });
   }
   const marks = (result.utterances || []).flatMap(utterance => utterance.words || [])
     .flatMap(word => tokens(word.text || word.word).map(token => ({
