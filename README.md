@@ -9,7 +9,9 @@ Android 包名、数据库名和安全存储前缀保持原值；显示名称统
 
 ## 安装 Android 版
 
-当前公开版本：[Locue Android v0.4.8](https://github.com/llllgh/sayable/releases/tag/v0.4.8)，versionCode 21。
+当前公开版本：[Locue Android v0.4.10](https://github.com/llllgh/sayable/releases/tag/v0.4.10)，versionCode 23。
+
+从「今天 → 继续精读」导入英文或双语文章。可以直接读全文，也可以先看整篇准备的预计总价，再生成旁白并逐句精听。
 可直接[下载已签名 APK](https://github.com/llllgh/sayable/releases/download/v0.4.8/app-release.apk)，签名与上一版一致。
 
 本版新增个人表达问题档案与针对性练习：确认重复反馈后，使用相关表达或词汇完成新场景练习。
