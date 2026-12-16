@@ -1,14 +1,17 @@
 import { $, esc, toast } from './ui.js';
 import { addItem } from './store.js';
-import { parseWeeklySource, weeklyHash } from './weekly-source.js';
+import { MAX_WEEKLY_SOURCE_CHARACTERS, parseWeeklySource, readWeeklySourceFile, validateWeeklySource, weeklyHash } from './weekly-source.js';
+import { cleanWeeklyFocus, isWeeklyPhrase, recallAnswer, weeklyPhraseOffset } from './weekly-phrases.js';
 import { nativeWeeklyReading, weeklyConfig, weeklySettings } from './weekly-config.js';
-import { nativeWeeklyAudioMeta, nativeWeeklyFocus, nativeWeeklyNarration, nativeWeeklySpeak } from './weekly-native.js';
+import { nativeWeeklyAudioMeta, nativeWeeklyFocus, nativeWeeklyLesson, nativeWeeklyNarration, nativeWeeklySpeak } from './weekly-native.js';
+import { estimateWeeklyBatch, planWeeklyBatch, runWeeklyBatch } from './weekly-batch.js';
 import './weekly-reading.css';
 
 const api = '/__weekly/';
 const storageKey = 'locue-weekly-pilot-v1';
 const metadata = new Map();
 const narrationTasks = new Map();
+const focusTasks = new Map();
 const speechCache = new Map();
 let dispose;
 let audioContext;
@@ -31,12 +34,12 @@ const post = value => ({
 });
 
 function highlighted(text, phrases) {
-  const matches = phrases.map((p, i) => ({ i, quote: p.quote, start: text.indexOf(p.quote) }))
+  const matches = phrases.map((p, i) => ({ i, quote: p.quote, start: weeklyPhraseOffset(text, p.quote) }))
     .filter(hit => hit.start >= 0).sort((a, b) => a.start - b.start || b.quote.length - a.quote.length);
   let end = 0, html = '';
   for (const hit of matches) {
     if (hit.start < end) continue;
-    html += esc(text.slice(end, hit.start)) + `<button class="weekly-mark" data-phrase="${hit.i}" type="button">${esc(hit.quote)}</button>`;
+    html += esc(text.slice(end, hit.start)) + `<span class="weekly-mark" data-phrase="${hit.i}" role="button" tabindex="0">${esc(hit.quote)}</span>`;
     end = hit.start + hit.quote.length;
   }
   return html + esc(text.slice(end));
@@ -54,14 +57,28 @@ export async function viewWeeklyReading(app) {
   const alive = () => !lifetime.signal.aborted && app.dataset.route === 'weekly';
   const state = lastPositions ??= load();
   const voiceNodes = new Set();
-  const observedNarrations = new Set();
+  const lessonRequests = new Map();
+  const exercises = new Map();
+  let refreshLesson = () => {};
+  let refreshPassage = () => {};
+  let batch;
+  let reading = false, practiceTop = 0;
+  let speedOpen = false;
+  let rate = typeof state.rate === 'number' && state.rate >= 0.5 && state.rate <= 2 ? state.rate : 1;
+  const rateLabel = () => `${rate.toFixed(2)}×`;
+  const setNarrationRate = audio => {
+    audio.preservesPitch = true;
+    audio.defaultPlaybackRate = rate;
+    audio.playbackRate = rate;
+  };
   let mountedAudio, stopTimeTimer, speakAbort, version = 0;
   let episode, key = 'episode-01', selected, notice = '', continuous = false, playerState = 'idle';
   state.progress ??= {};
   state.focus ??= {};
+  state.lessons ??= {};
   function save() {
-    try { localStorage.setItem(storageKey, JSON.stringify(state)); }
-    catch { toast('本机空间不足，本次进度无法保存'); }
+    try { localStorage.setItem(storageKey, JSON.stringify(state)); return true; }
+    catch { toast('本机空间不足，本次进度无法保存'); return false; }
   }
   const stopSpeech = () => {
     speakAbort?.abort();
@@ -118,8 +135,8 @@ export async function viewWeeklyReading(app) {
   const localSections = () => episode.paragraphs.map((p, i) => p.section !== episode.paragraphs[i - 1]?.section
     ? { i, label: p.sectionNumber ? `${p.sectionNumber}. ${p.section}` : p.section || '正文' } : null).filter(Boolean);
 
-  async function loadMeta(p) {
-    const id = await weeklyHash(p.text);
+  async function loadMeta(p, id) {
+    id ??= await weeklyHash(p.text);
     if (!metadata.has(id)) {
       try {
         const value = nativeWeeklyReading ? await nativeWeeklyAudioMeta(id) : await request(`meta/${id}`);
@@ -129,13 +146,14 @@ export async function viewWeeklyReading(app) {
     return metadata.get(id) || null;
   }
 
-  function updateVoiceStatus(message) {
-    const status = $('#weekly-voice-status', app);
+  function updateVoiceStatus(message, target = 'voice-status') {
+    const status = $(`#weekly-${target}`, app);
     if (status) status.textContent = message;
   }
 
-  async function speak(text) {
+  async function speak(text, status = 'voice-status') {
     if (!text.trim()) return;
+    const say = message => updateVoiceStatus(message, status);
     stopNarration();
     continuous = false;
     playerState = 'idle';
@@ -143,7 +161,7 @@ export async function viewWeeklyReading(app) {
     if ($('#weekly-play', app)?.textContent === '暂停') $('#weekly-play', app).textContent = '播放';
     stopSpeech();
     const task = speakAbort = new AbortController();
-    updateVoiceStatus('正在准备朗读…');
+    say('正在准备朗读…');
     const active = () => alive() && speakAbort === task && !task.signal.aborted;
     try {
       audioContext ??= new AudioContext();
@@ -165,12 +183,12 @@ export async function viewWeeklyReading(app) {
         node.onended = () => {
           voiceNodes.delete(node);
           node.disconnect();
-          if (active() && complete && !voiceNodes.size) updateVoiceStatus('朗读完成');
+          if (active() && complete && !voiceNodes.size) say('朗读完成');
         };
         const when = Math.max(audioContext.currentTime + 0.035, scheduledUntil);
         node.start(when);
         scheduledUntil = when + wave.duration;
-        updateVoiceStatus('正在朗读');
+        say('正在朗读');
       }
       if (speechCache.has(text)) {
         complete = true;
@@ -182,7 +200,7 @@ export async function viewWeeklyReading(app) {
         if (!active()) return;
         if (!chunks.length) throw new Error('朗读没有返回音频，可以重试');
         complete = true;
-        if (!voiceNodes.size) updateVoiceStatus('朗读完成');
+        if (!voiceNodes.size) say('朗读完成');
         if (speechCache.size >= 6) speechCache.delete(speechCache.keys().next().value);
         speechCache.set(text, chunks);
         return;
@@ -212,11 +230,11 @@ export async function viewWeeklyReading(app) {
       if (!active()) return;
       if (!chunks.length || !final) throw new Error('朗读没有完整返回，可以重试');
       complete = true;
-      if (!voiceNodes.size) updateVoiceStatus('朗读完成');
+      if (!voiceNodes.size) say('朗读完成');
       if (speechCache.size >= 6) speechCache.delete(speechCache.keys().next().value);
       speechCache.set(text, chunks);
     } catch (error) {
-      if (active()) { stopSpeech(); updateVoiceStatus(error.message || '朗读暂时不可用'); }
+      if (active()) { stopSpeech(); say(error.message || '朗读暂时不可用'); }
     }
   }
 
@@ -245,6 +263,7 @@ export async function viewWeeklyReading(app) {
       ? [meta.cuts[cursor.sentence], meta.cuts[cursor.sentence + 1]] : [0, meta.duration];
     const audio = mountedAudio = new Audio(meta.audioUrl || `${api}audio/${meta.id}`);
     audio.preload = 'auto';
+    setNarrationRate(audio);
     audio.currentTime = full ? Math.min(cursor.fullTime || 0, Math.max(0, meta.duration - 0.2)) : bounds[0];
     const finish = () => {
       if (mountedAudio !== audio || !isCurrent(token)) return;
@@ -314,19 +333,7 @@ export async function viewWeeklyReading(app) {
     void render();
   }
 
-  function observeNarration(p, task) {
-    if (observedNarrations.has(task)) return;
-    observedNarrations.add(task);
-    const update = message => {
-      observedNarrations.delete(task);
-      if (!alive() || current()?.text !== p.text) return;
-      notice = message;
-      void render();
-    };
-    void task.then(() => update('旁白已就绪'), error => update(error.message || '旁白生成失败，请重试'));
-  }
-
-  function prepare(p, id) {
+  function prepareAudio(p, id) {
     let task = narrationTasks.get(id);
     if (!task) {
       task = (nativeWeeklyReading ? nativeWeeklyNarration(p) : request('narration', post(p))).then(meta => {
@@ -335,10 +342,150 @@ export async function viewWeeklyReading(app) {
       }).finally(() => narrationTasks.delete(id));
       narrationTasks.set(id, task);
     }
-    observeNarration(p, task);
-    notice = '正在准备旁白，可以先读原文。';
-    renderControls();
+    return task;
   }
+
+  function prepareFocus(p, id) {
+    let task = focusTasks.get(id);
+    if (!task) {
+      task = (nativeWeeklyReading ? nativeWeeklyFocus(p) : request('focus', post(p))).then(focus => {
+        if (!focus.point) throw new Error('未生成段落大意，可以重试');
+        const previous = state.focus[id];
+        state.focus[id] = focus;
+        if (!save()) {
+          if (previous) state.focus[id] = previous;
+          else delete state.focus[id];
+          throw new Error('本机空间不足，无法保存段落重点');
+        }
+      }).finally(() => focusTasks.delete(id));
+      focusTasks.set(id, task);
+    }
+    return task;
+  }
+
+  const batchBusy = () => ['scanning', 'preview', 'running', 'pausing'].includes(batch?.phase);
+  function batchPanel() {
+    const node = $('#weekly-batch', app);
+    if (!node) return;
+    const phase = batch?.phase;
+    const ready = progress().batchReady;
+    const open = $('#weekly-batch-open', node);
+    open.hidden = batchBusy() || Boolean(ready);
+    open.textContent = progress().batchStarted ? '继续准备整篇' : '准备整篇';
+    const pause = $('#weekly-batch-pause', node);
+    pause.hidden = phase !== 'running';
+    const preview = $('#weekly-batch-preview', node);
+    preview.hidden = phase !== 'preview';
+    $('#weekly-read', node).hidden = phase === 'preview';
+    const status = $('#weekly-batch-status', node);
+    const message = batch?.message || (ready ? '整篇已就绪' + (ready.unaligned ? ` · ${ready.unaligned} 段仅支持整段播放` : '') : '');
+    if (status.textContent !== message) status.textContent = message;
+    if (phase !== 'preview' || preview.dataset.quote === String(batch.quoteId)) return;
+    preview.dataset.quote = String(batch.quoteId);
+    const quote = batch.estimate;
+    const money = (range, digits = range[1] < 0.1 ? 3 : 2) => {
+      if (range[1] < 0.001) return `低于 ${quote.symbol}0.001`;
+      const [low, high] = range.map(value => value.toFixed(digits));
+      if (Number(low) === 0) return `约 ${quote.symbol}${high} 以内`;
+      return quote.symbol + (low === high ? low : `${low}–${high}`);
+    };
+    const details = [quote.focusCount && quote.focus, quote.audioCount && quote.audio, quote.audioCount && quote.asr];
+    const digits = details.some(range => range && range[1] < 0.1) ? 3 : 2;
+    const detailPrice = (count, range, idle, unknown) => !count ? idle : range ? money(range, digits) : unknown;
+    const seconds = quote.minutes[1] < 1;
+    const time = quote.minutes.map(value => seconds ? (value * 60).toFixed(0) : value.toFixed(1)).join('–');
+    preview.querySelector('dl').innerHTML = `
+      <div class="weekly-quote-total"><dt>预计总价</dt><dd>${quote.total ? money(quote.total) : '暂无法估算'}</dd></div>
+      <div><dt>文本重点 <small>${quote.focusCount} 段</small></dt><dd>${detailPrice(quote.focusCount, quote.focus, '无需生成', '按接入点计费')}</dd></div>
+      <div><dt>旁白 <small>${quote.audioCount} 段</small></dt><dd>${detailPrice(quote.audioCount, quote.audio, '无需生成', '按接入点计费')}</dd></div>
+      <div><dt>转写核对</dt><dd>${detailPrice(quote.audioCount, quote.asr, '无需转写', '按语音服务计费')}</dd></div>`;
+    preview.querySelector('.weekly-note').textContent = [
+      quote.audioCount && `预计旁白约 ${time} ${seconds ? '秒' : '分钟'}`,
+      quote.focusCount && !quote.focus && `预计文本输入约 ${quote.input.toLocaleString()} token，输出约 ${quote.output.map(value => value.toLocaleString()).join('–')} token`,
+      '按需生成的词组练习和朗读另计',
+      '费用按公开单价粗估，以账单为准',
+    ].filter(Boolean).join('。') + '。';
+  }
+
+  let nextQuoteId = 0;
+  async function previewBatch() {
+    if (batchBusy()) return;
+    const job = batch = { phase: 'scanning', message: '正在检查已准备的段落…', quoteId: ++nextQuoteId };
+    const active = () => alive() && batch === job;
+    batchPanel();
+    refreshPassage();
+    try {
+      const [entries, config] = await Promise.all([
+        planWeeklyBatch(episode.paragraphs, {
+          hash: weeklyHash, active,
+          hasFocus: (p, id) => Boolean((state.focus[id] ?? p.focus)?.point),
+          hasAudio: id => loadMeta(null, id),
+        }),
+        nativeWeeklyReading ? weeklyConfig().then(value => ({ ...value, asr: 'seed-streaming' }))
+          : request('pricing-models', { signal: lifetime.signal }).catch(() => ({})),
+      ]);
+      if (!active()) return;
+      const ready = entries.reduce((sum, entry) => sum + (!entry.focus && !entry.audio ? entry.count : 0), 0);
+      if (ready === episode.paragraphs.length) {
+        progress().batchReady = { unaligned: entries.reduce((sum, entry) => sum + entry.unaligned, 0) };
+        save();
+        batch = undefined;
+      } else {
+        delete progress().batchReady;
+        Object.assign(job, { phase: 'preview', entries, ready, estimate: estimateWeeklyBatch(entries, config),
+          message: `共 ${episode.paragraphs.length} 段 · ${ready} 段已就绪，预估仅含待处理内容` });
+      }
+    } catch (error) {
+      if (active()) Object.assign(job, { phase: 'stopped', message: error.message || '无法估算本篇费用，请重试。' });
+    }
+    if (alive()) { batchPanel(); refreshPassage(); }
+  }
+
+  async function startBatch() {
+    if (batch?.phase !== 'preview') return;
+    const job = batch, total = episode.paragraphs.length;
+    const active = () => alive() && batch === job && job.phase === 'running';
+    const showProgress = (done, _unaligned, mismatched = 0) => {
+      if (!active()) return;
+      job.message = `正在准备整篇 · ${job.ready + done} / ${total} 段已就绪` + (mismatched ? ` · ${mismatched} 段未通过核对` : '');
+      batchPanel();
+      refreshPassage();
+    };
+    progress().batchStarted = true;
+    if (!save()) return;
+    job.phase = 'running';
+    showProgress(0);
+    const result = await runWeeklyBatch(job.entries, {
+      active, onProgress: showProgress,
+      focus: (p, id) => (state.focus[id] ?? p.focus)?.point ? null : prepareFocus(p, id),
+      audio: async (p, id) => {
+        const cached = await loadMeta(p, id);
+        return cached || (active() ? prepareAudio(p, id) : null);
+      },
+    });
+    if (!alive() || job !== batch) return;
+    if (result.failed) {
+      job.message = `第 ${result.paragraphNumber} 段${result.failed}失败，已暂停。${result.error?.message || '可以继续准备。'}`;
+    } else if (job.phase === 'pausing') {
+      job.message = '已暂停；继续时会跳过已保存的内容。';
+    } else if (result.mismatched) {
+      job.message = `${job.ready + result.done} / ${total} 段已就绪 · ${result.mismatched} 段旁白未通过核对，可继续补齐。`;
+    } else {
+      progress().batchReady = { unaligned: result.unaligned };
+      save();
+      job.message = '';
+    }
+    job.phase = 'stopped';
+    batchPanel();
+    refreshPassage();
+  }
+
+  function pauseBatch() {
+    if (batch?.phase !== 'running') return;
+    Object.assign(batch, { phase: 'pausing', message: '正在暂停，当前段处理完成后停止。' });
+    batchPanel();
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pauseBatch(); }, { signal: lifetime.signal });
 
   function showImport() {
     $('#weekly-import', app).hidden = false;
@@ -347,32 +494,153 @@ export async function viewWeeklyReading(app) {
   function importForm(collapsible) {
     return `<form id="weekly-import" ${collapsible ? 'hidden' : ''} class="weekly-import">
       <label for="weekly-source">文章原文</label>
-      <textarea id="weekly-source" rows="7" maxlength="120000" placeholder="粘贴英文文章或双语原文" required>${esc(state.importDraft || '')}</textarea>
-      <div class="weekly-actions"><button class="btn btn-pri" type="submit">准备文章</button>${collapsible ? '<button type="button" class="btn-text" id="weekly-import-close">返回本篇</button>' : ''}</div>
+      <div class="weekly-actions"><button type="button" class="btn" id="weekly-file-open">导入文件</button><span class="weekly-note">.txt / .md · UTF-8</span></div>
+      <input id="weekly-file" type="file" accept=".txt,.md,text/plain,text/markdown" hidden>
+      <textarea id="weekly-source" rows="7" placeholder="粘贴英文文章或双语原文" required>${esc(state.importDraft || '')}</textarea>
+      <p class="weekly-note" id="weekly-source-count" aria-live="polite"></p>
+      <div class="weekly-actions"><button class="btn btn-pri" type="submit">预览准备费用</button>${collapsible ? '<button type="button" class="btn-text" id="weekly-import-close">返回本篇</button>' : ''}</div>
       <p id="weekly-import-status" role="status"></p>
     </form>`;
   }
   function bindImport(token) {
+    const source = $('#weekly-source', app);
+    const status = $('#weekly-import-status', app);
+    const form = $('#weekly-import', app);
+    let draftTimer, fileVersion = 0;
+    const updateCount = () => {
+      $('#weekly-source-count', app).textContent = `${source.value.length.toLocaleString('zh-CN')} / 500,000 字符`;
+      let error = '';
+      try { validateWeeklySource(source.value); } catch (e) { error = e.message; }
+      source.setCustomValidity(error);
+      form.querySelector('[type="submit"]').disabled = Boolean(error);
+      status.textContent = error;
+      if (source.value.length <= MAX_WEEKLY_SOURCE_CHARACTERS) state.importDraft = source.value;
+    };
+    updateCount();
     $('#weekly-import-open', app)?.addEventListener('click', showImport);
     $('#weekly-import-close', app)?.addEventListener('click', () => { $('#weekly-import', app).hidden = true; });
-    $('#weekly-source', app).addEventListener('input', e => { state.importDraft = e.target.value; save(); });
-    $('#weekly-import', app).addEventListener('submit', async e => {
+    source.addEventListener('input', () => {
+      fileVersion++;
+      updateCount();
+      clearTimeout(draftTimer);
+      draftTimer = setTimeout(() => { if (isCurrent(token)) save(); }, 400);
+    });
+    $('#weekly-file-open', app).addEventListener('click', () => $('#weekly-file', app).click());
+    $('#weekly-file', app).addEventListener('change', async e => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      const readVersion = ++fileVersion;
+      status.textContent = '正在读取文件…';
+      try {
+        const raw = await readWeeklySourceFile(file);
+        if (!isCurrent(token) || readVersion !== fileVersion) return;
+        source.value = raw;
+        updateCount();
+        clearTimeout(draftTimer);
+        status.textContent = save() ? `已导入 ${file.name}` : '本机空间不足，原文尚未保存';
+      } catch (error) {
+        if (isCurrent(token) && readVersion === fileVersion) status.textContent = error.message;
+      }
+    });
+    form.addEventListener('submit', async e => {
       e.preventDefault();
-      const raw = $('#weekly-source', app).value;
+      if (['running', 'pausing'].includes(batch?.phase)) return;
+      clearTimeout(draftTimer);
+      const raw = source.value;
+      try { validateWeeklySource(raw); } catch (error) { status.textContent = error.message; return; }
       const next = parseWeeklySource(raw);
       if (!next.paragraphs.length) { $('#weekly-import-status', app).textContent = '没有找到英文正文'; return; }
       const nextKey = await weeklyHash(raw);
-      if (!isCurrent(token)) return;
+      if (!isCurrent(token) || source.value !== raw || ['running', 'pausing'].includes(batch?.phase)) return;
+      const previous = { custom: state.custom, mode: state.mode, importDraft: state.importDraft };
+      state.custom = raw; state.mode = 'custom'; state.importDraft = '';
+      if (!save()) {
+        Object.assign(state, previous);
+        status.textContent = '本机空间不足，文章尚未保存，请释放空间后重试';
+        return;
+      }
       stopSpeech(); stopNarration(); continuous = false; playerState = 'idle';
-      key = nextKey; episode = next; state.custom = raw; state.mode = 'custom'; state.importDraft = '';
+      batch = undefined;
+      notice = '';
+      key = nextKey; episode = next;
       selected = progress().selected;
       save();
       await render();
-      if (!alive()) return;
-      $('#weekly-focus', app)?.click();
-      $('#weekly-prepare', app)?.click();
+      if (alive() && key === nextKey) {
+        $('#weekly-batch', app)?.scrollIntoView({ block: 'nearest' });
+        void previewBatch();
+      }
     });
   }
+  function openReader(skipPreparation = false) {
+    if (skipPreparation) batch = undefined;
+    stopSpeech();
+    stopNarration();
+    playerState = 'idle';
+    continuous = false;
+    practiceTop = window.scrollY;
+    reading = true;
+    void render();
+    window.scrollTo(0, 0);
+  }
+
+  function renderReader() {
+    const blocks = episode.reader?.blocks || episode.paragraphs.flatMap((p, i) => {
+      const label = p.sectionNumber ? `${p.sectionNumber}. ${p.section}` : p.section;
+      const paragraph = { kind: 'paragraph', text: p.text, translation: p.translation };
+      return label && p.section !== episode.paragraphs[i - 1]?.section
+        ? [{ kind: 'heading', text: label, chapter: true }, paragraph] : [paragraph];
+    });
+    const headings = blocks.flatMap((block, i) => block.kind === 'heading' ? [{ ...block, i }] : []);
+    const chapters = headings.some(block => block.chapter) ? headings.filter(block => block.chapter) : headings;
+    const titleTranslation = episode.reader?.titleTranslation;
+    const passage = (text, translation) => [
+      text ? `<p lang="en" class="weekly-reader-en">${esc(text)}</p>` : '',
+      translation ? `<p lang="zh-CN" class="weekly-reader-zh">${esc(translation)}</p>` : '',
+    ].join('');
+    app.innerHTML = `<article class="view weekly-reading weekly-reader">
+      <div class="weekly-reader-tools">
+        <button type="button" class="btn btn-ghost" id="weekly-reader-back">返回精听</button>
+        ${chapters.length ? `<label class="weekly-chapters">目录
+          <select id="weekly-reader-chapter"><option value="">文章开头</option>${chapters.map(h =>
+          `<option value="${h.i}">${esc(h.text || h.translation)}</option>`).join('')}</select>
+        </label>` : ''}
+      </div>
+      <div class="weekly-reader-scroll" tabindex="0" role="region" aria-label="文章正文">
+      <header class="weekly-reader-title">
+        <h1>${esc(episode.title)}</h1>
+        ${titleTranslation ? `<p lang="zh-CN">${esc(titleTranslation)}</p>` : ''}
+      </header>
+      <div class="weekly-reader-body">${blocks.map((block, i) => {
+        if (block.kind === 'heading') {
+          const tag = block.chapter ? 'h2' : 'h3';
+          return `<${tag} class="weekly-reader-heading" id="weekly-reader-heading-${i}">
+            ${block.text ? `<span lang="en">${esc(block.text)}</span>` : ''}
+            ${block.translation ? `<span lang="zh-CN">${esc(block.translation)}</span>` : ''}
+          </${tag}>`;
+        }
+        if (block.kind === 'formula') return `<p class="weekly-reader-formula">${esc(block.text)}</p>`;
+        return `<div class="weekly-reader-pair">${passage(block.text, block.translation)}</div>`;
+      }).join('')}</div>
+      </div>
+    </article>`;
+    const reader = $('.weekly-reader', app);
+    const scroller = $('.weekly-reader-scroll', reader);
+    reader.style.setProperty('--weekly-reader-top', `${$('#topbar')?.offsetHeight || 0}px`);
+    reader.style.setProperty('--weekly-reader-bottom', `${$('#tabbar')?.offsetHeight || 0}px`);
+    $('#weekly-reader-back', reader).onclick = async () => {
+      reading = false;
+      await render();
+      if (alive() && !reading) window.scrollTo(0, practiceTop);
+    };
+    $('#weekly-reader-chapter', reader)?.addEventListener('change', e => {
+      const index = e.currentTarget.value;
+      const heading = index === '' ? null : $(`#weekly-reader-heading-${index}`, scroller);
+      scroller.scrollTo({ top: heading ? heading.offsetTop - 16 : 0, behavior: 'instant' });
+    });
+  }
+
   async function render() {
     const token = ++version;
     if (!episode) {
@@ -380,21 +648,16 @@ export async function viewWeeklyReading(app) {
       bindImport(token);
       return;
     }
+    if (reading) { renderReader(); return; }
     const p = current(), pos = progress();
     if (!p) return;
     const id = await weeklyHash(p.text);
     const meta = await loadMeta(p);
     if (!isCurrent(token)) return;
-    const task = narrationTasks.get(id);
-    if (task) {
-      notice = '正在准备旁白，可以先读原文。';
-      observeNarration(p, task);
-    }
     pos.sentence = Math.min(Math.max(0, pos.sentence), p.sentences.length - 1);
-    const focus = state.focus[id] ?? p.focus ?? { phrases: [] };
+    let focus = cleanWeeklyFocus(state.focus[id] ?? p.focus, p.text);
     const chapterStart = episode.paragraphs.findIndex(x => x.section === p.section);
     const chapterCount = episode.paragraphs.filter(x => x.section === p.section).length;
-    const phrase = focus.phrases.find(x => x.quote === selected);
     const draft = pos.drafts[id] ?? '';
     const sentenceEnabled = meta?.cuts?.length === p.sentences.length + 1;
     if (meta && !sentenceEnabled) pos.mode = 'paragraph';
@@ -402,25 +665,57 @@ export async function viewWeeklyReading(app) {
     app.innerHTML = `<article class="view weekly-reading">
       <header class="weekly-header">
         <div><p class="weekly-eyebrow">每周精读${key === 'episode-01' ? ' · 第一期' : ''}</p><h1>${esc(episode.title)}</h1></div>
-        <button type="button" class="btn-text" id="weekly-import-open">粘贴新文章</button>
+        <button type="button" class="btn-text" id="weekly-import-open">导入新文章</button>
       </header>
       ${importForm(true)}
+      <section class="weekly-batch" id="weekly-batch" aria-label="整篇准备">
+        <p class="weekly-note" id="weekly-batch-status" role="status"></p>
+        <div id="weekly-batch-preview" hidden>
+          <dl></dl><p class="weekly-note"></p>
+          <div class="weekly-actions weekly-batch-actions">
+            <button type="button" class="btn btn-pri" id="weekly-batch-start">开始准备整篇</button>
+            <button type="button" class="btn btn-ghost" id="weekly-batch-later">先阅读</button>
+          </div>
+        </div>
+        <div class="weekly-actions weekly-batch-links">
+          <button type="button" class="btn-text" id="weekly-batch-open" hidden>准备整篇</button>
+          <button type="button" class="btn-text" id="weekly-batch-pause" hidden>暂停准备</button>
+          <button type="button" class="btn-text" id="weekly-read" hidden>阅读全文</button>
+        </div>
+      </section>
       <label class="weekly-chapters">目录 <select id="weekly-chapter">${localSections().map(x => `<option value="${x.i}" ${x.i === chapterStart ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
       <section class="weekly-practice">
         <div class="weekly-position"><span>第 ${pos.index - chapterStart + 1} / ${chapterCount} 段${pos.mode === 'sentence' ? ` · 第 ${pos.sentence + 1} / ${p.sentences.length} 句` : ''}</span><span>${pos.understood[id] ? '✓ 已听懂' : '精听'}</span></div>
         <div class="weekly-actions">
-          ${meta ? `<button type="button" id="weekly-play" class="btn btn-pri">播放</button>` : `<button type="button" id="weekly-prepare" class="btn btn-pri" ${task ? 'disabled' : ''}>${task ? '正在准备' : '准备旁白'}</button>`}
+          <button type="button" id="weekly-play" class="btn btn-pri" ${meta ? '' : 'hidden'}>播放</button>
+          <button type="button" id="weekly-prepare" class="btn btn-pri" ${meta ? 'hidden' : ''}>准备旁白</button>
           <button type="button" class="btn btn-ghost" id="weekly-mode" ${sentenceEnabled ? '' : 'disabled'}>${pos.mode === 'sentence' ? '切到整段' : '切到单句'}</button>
           <label class="weekly-loop"><input type="checkbox" id="weekly-loop" ${pos.loop !== false ? 'checked' : ''}>循环</label>
+          <button type="button" class="btn btn-ghost" id="weekly-speed" aria-controls="weekly-speed-panel" aria-expanded="${speedOpen}" aria-label="旁白倍速 ${rateLabel()}">${rateLabel()}</button>
+        </div>
+        <div class="weekly-speed-panel" id="weekly-speed-panel" ${speedOpen ? '' : 'hidden'}>
+          <div class="weekly-speed-heading">
+            <label for="weekly-speed-slider">旁白倍速</label>
+            <output id="weekly-speed-value" for="weekly-speed-slider" aria-hidden="true">${rateLabel()}</output>
+          </div>
+          <div class="weekly-speed-scale">
+            <input type="range" id="weekly-speed-slider" min="0.5" max="2" step="0.05" value="${rate}" aria-valuetext="${rateLabel()}">
+            <div class="weekly-speed-ticks" aria-hidden="true">
+              <span>0.5×</span><span>0.75×</span><span class="weekly-speed-normal">1×</span><span>1.25×</span><span>1.5×</span><span>1.75×</span><span>2×</span>
+            </div>
+          </div>
         </div>
         <p id="weekly-status" class="weekly-note" role="status">${esc(notice)}</p>
         <details id="weekly-transcript" ${pos.reveal ? 'open' : ''}>
           <summary>看原文与重点</summary>
-          <p class="weekly-text" lang="en">${highlighted(paragraph, focus.phrases)}</p>
-          ${focus.point ? `<p class="weekly-point">${esc(focus.point)}</p>` : `<button type="button" class="btn-text" id="weekly-focus">提取本段重点</button>`}
+          <p class="weekly-text" lang="en" id="weekly-passage">${highlighted(paragraph, focus.phrases)}</p>
+          <p class="weekly-point" id="weekly-point" ${focus.point ? '' : 'hidden'}><strong>段落大意：</strong><span>${esc(focus.point)}</span></p>
+          <div class="weekly-actions">
+            <button type="button" class="btn-text" id="weekly-focus">${focus.point ? '重新提取重点' : '提取重点'}</button>
+            <button type="button" id="weekly-selection" class="btn-text">学习选中的词组</button>
+          </div>
           <p id="weekly-focus-status" role="status"></p>
-          ${phrase?.meaning ? `<p class="weekly-note">${esc(phrase.quote)}：${esc(phrase.meaning)}</p>` : ''}
-          <button type="button" id="weekly-selection" class="btn-text">用选中的词句造句</button>
+          <section id="weekly-lesson" class="weekly-lesson" aria-label="词组练习" hidden></section>
         </details>
         <div class="weekly-pages">
           <button type="button" id="weekly-prev" class="btn btn-ghost" ${pos.index > 0 || pos.mode === 'sentence' && pos.sentence > 0 ? '' : 'disabled'}>上一${pos.mode === 'sentence' ? '句' : '段'}</button>
@@ -429,11 +724,11 @@ export async function viewWeeklyReading(app) {
         </div>
       </section>
       <section class="weekly-output">
-        <label for="weekly-sentence">用自己的话说${selected ? ` · ${esc(selected)}` : ''}</label>
-        <p class="weekly-note">${key === 'episode-01' && p.sectionNumber === 9 ? '不看原文说一遍：幸存的手稿为什么不能代表当时的全部知识？' : '合上原文口头复述，再试着写一句总结或用重点表达造句。'}</p>
+        <label id="weekly-writing-label" for="weekly-sentence">用自己的话说</label>
+        <p class="weekly-note" id="weekly-writing-prompt">${key === 'episode-01' && p.sectionNumber === 9 ? '不看原文说一遍：幸存的手稿为什么不能代表当时的全部知识？' : '合上原文口头复述，再写一句英文总结。'}</p>
         <textarea id="weekly-sentence" rows="3" maxlength="500" placeholder="写一句英文，听听自己是怎么表达的">${esc(draft)}</textarea>
         <div class="weekly-actions"><button type="button" id="weekly-speak" class="btn btn-pri" ${draft.trim() ? '' : 'disabled'}>听我的句子</button>
-        <button type="button" id="weekly-voice-stop" class="btn-text">停止</button>${selected ? `<button type="button" id="weekly-save" class="btn-text">存入表达库</button>` : ''}</div>
+        <button type="button" id="weekly-voice-stop" class="btn-text">停止</button></div>
         <p id="weekly-voice-status" class="weekly-note" role="status"></p>
       </section>
       <footer class="weekly-footer">
@@ -443,6 +738,11 @@ export async function viewWeeklyReading(app) {
     </article>`;
     renderControls();
     const on = (name, handler, event = 'click') => $(`#weekly-${name}`, app)?.addEventListener(event, handler);
+    on('batch-open', () => void previewBatch());
+    on('batch-start', () => void startBatch());
+    on('batch-pause', pauseBatch);
+    on('batch-later', () => openReader(true));
+    on('read', () => openReader());
     on('chapter', e => change(Number(e.target.value)), 'change');
     on('prev', () => pos.mode === 'sentence' && pos.sentence > 0 ? change(pos.index, pos.sentence - 1) :
       change(pos.index - 1, pos.mode === 'sentence' ? (episode.paragraphs[pos.index - 1]?.sentences.length || 1) - 1 : 0));
@@ -454,6 +754,22 @@ export async function viewWeeklyReading(app) {
     on('understood', () => { pos.understood[id] = !pos.understood[id]; save(); stopNarration(); playerState = 'idle'; continuous = false; void render(); });
     on('transcript', e => { pos.reveal = e.target.open; save(); }, 'toggle');
     on('loop', e => { pos.loop = e.target.checked; save(); }, 'change');
+    on('speed', e => {
+      speedOpen = !speedOpen;
+      $('#weekly-speed-panel', app).hidden = !speedOpen;
+      e.currentTarget.setAttribute('aria-expanded', String(speedOpen));
+    });
+    on('speed-slider', e => {
+      rate = Number(e.target.value);
+      state.rate = rate;
+      e.target.setAttribute('aria-valuetext', rateLabel());
+      $('#weekly-speed-value', app).value = rateLabel();
+      const button = $('#weekly-speed', app);
+      button.textContent = rateLabel();
+      button.setAttribute('aria-label', `旁白倍速 ${rateLabel()}`);
+      if (mountedAudio) setNarrationRate(mountedAudio);
+    }, 'input');
+    on('speed-slider', save, 'change');
     on('play', () => { if (continuous) stopNarration(); continuous = false; void play(p, token); });
     on('full', () => {
       if (continuous) { stopNarration(); continuous = false; playerState = 'idle'; save(); renderControls(); return; }
@@ -461,29 +777,168 @@ export async function viewWeeklyReading(app) {
       continuous = true;
       void play(episode.paragraphs[pos.fullIndex] || p, token, true);
     });
-    on('prepare', e => { e.currentTarget.disabled = true; void prepare(p, id); });
+    on('prepare', async () => {
+      if (batchBusy()) return;
+      notice = '正在准备旁白，可以先读原文。';
+      const task = prepareAudio(p, id);
+      renderControls();
+      refreshPassage();
+      let message;
+      try { await task; message = '旁白已就绪'; }
+      catch (error) { message = error.message || '旁白生成失败，请重试'; }
+      if (!alive()) return;
+      if (current().text === p.text) { notice = message; renderControls(); }
+      refreshPassage();
+    });
     on('focus', async e => {
+      if (batchBusy()) return;
       e.currentTarget.disabled = true;
       $('#weekly-focus-status', app).textContent = '正在提取…';
-      try { state.focus[id] = await (nativeWeeklyReading ? nativeWeeklyFocus(p) : request('focus', post(p))); save(); if (isCurrent(token)) { stopNarration(); playerState = 'idle'; continuous = false; void render(); } }
-      catch (error) { if (isCurrent(token)) { $('#weekly-focus-status', app).textContent = error.message; $('#weekly-focus', app).disabled = false; } }
+      let message = '';
+      try { await prepareFocus(p, id); }
+      catch (error) { message = error.message; }
+      if (!alive()) return;
+      if (current().text === p.text) $('#weekly-focus-status', app).textContent = message;
+      refreshPassage();
     });
+    function lessonKey(quote) { return `v1:${id}:${quote}`; }
+    function startLesson(quote) {
+      const lessonId = lessonKey(quote);
+      const sentence = p.sentences.find(s => isWeeklyPhrase(s, quote));
+      if (!sentence || lessonRequests.get(lessonId)?.pending) return;
+      lessonRequests.set(lessonId, { pending: true });
+      const body = { quote, sentence };
+      void (nativeWeeklyReading ? nativeWeeklyLesson(body) : request('lesson', post(body)))
+        .then(lesson => {
+          state.lessons[lessonId] = lesson;
+          const keys = Object.keys(state.lessons);
+          if (keys.length > 100) delete state.lessons[keys[0]];
+          lessonRequests.delete(lessonId);
+          save();
+        }, error => lessonRequests.set(lessonId, { error: error.message || '可重试词组练习' }))
+        .finally(() => { if (alive()) refreshLesson(); });
+      refreshLesson();
+    }
+    function showLesson() {
+      if (!isCurrent(token)) return;
+      const panel = $('#weekly-lesson', app);
+      if (!selected || !isWeeklyPhrase(p.text, selected)) { panel.hidden = true; return; }
+      const quote = selected, lessonId = lessonKey(quote);
+      const lesson = state.lessons[lessonId];
+      const pending = lessonRequests.get(lessonId);
+      const meaning = lesson?.meaning || focus.phrases.find(x => x.quote === quote)?.meaning;
+      const practice = exercises.get(lessonId) ?? {};
+      panel.hidden = false;
+      panel.innerHTML = `
+        <div class="weekly-lesson-header"><strong id="weekly-lesson-title" ${practice.open ? '' : 'lang="en"'}>${practice.open ? '词组填空' : esc(quote)}</strong><button type="button" class="btn-text" id="weekly-lesson-close">收起</button></div>
+        <div id="weekly-lesson-notes" ${practice.open ? 'hidden' : ''}>
+        ${meaning ? `<p>${esc(meaning)}</p>` : ''}
+        ${lesson ? `
+          <p><strong>用法：</strong>${esc(lesson.usage)}</p>
+          <p class="weekly-example" lang="en">${esc(lesson.before)}<strong>${esc(lesson.example.slice(lesson.before.length, lesson.example.length - lesson.after.length))}</strong>${esc(lesson.after)}</p>
+          <div class="weekly-actions"><button type="button" id="weekly-example" class="btn-text">听例句</button>
+          <button type="button" id="weekly-lesson-stop" class="btn-text" hidden>停止朗读</button>
+          <button type="button" id="weekly-recall-open" class="btn-text">做填空</button></div>
+          <p id="weekly-lesson-voice" class="weekly-note" role="status"></p>
+          </div>
+          <form id="weekly-recall" class="weekly-recall" ${practice.open ? '' : 'hidden'}>
+            <p class="weekly-note">${esc(lesson.cue)}</p>
+            <label for="weekly-recall-answer" lang="en">${esc(lesson.practiceGap.before)}<strong>___</strong>${esc(lesson.practiceGap.after)}</label>
+            <input type="text" id="weekly-recall-answer" maxlength="100" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="填入缺少的词组" value="${esc(practice.answer || '')}">
+            <div class="weekly-actions"><button type="submit" class="btn btn-ghost">核对</button><button type="button" id="weekly-recall-reveal" class="btn-text">看答案</button><button type="button" id="weekly-recall-close" class="btn-text">返回用法</button></div>
+            <p id="weekly-recall-result" role="status">${esc(practice.result || '')}</p>
+          </form>` : `<p class="weekly-note" role="status">${esc(pending?.error || (pending?.pending ? '正在准备词组练习…' : ''))}</p>${!pending?.pending ? `<button type="button" id="weekly-lesson-retry" class="btn-text">${pending?.error ? '重试' : '准备词组练习'}</button>` : ''}</div>`}
+        <div class="weekly-actions" id="weekly-lesson-actions" ${practice.open ? 'hidden' : ''}><button type="button" class="btn btn-ghost" id="weekly-lesson-write">自己造句</button><button type="button" class="btn-text" id="weekly-lesson-save">存入表达库</button></div>`;
+      on('lesson-close', () => {
+        if ($('#weekly-lesson-voice', app)?.textContent) stopSpeech();
+        selected = pos.selected = undefined;
+        panel.hidden = true;
+        save();
+      });
+      on('lesson-retry', () => startLesson(quote));
+      on('example', () => {
+        $('#weekly-lesson-stop', app).hidden = false;
+        void speak(lesson.example, 'lesson-voice');
+      });
+      on('lesson-stop', e => { stopSpeech(); updateVoiceStatus('', 'lesson-voice'); e.currentTarget.hidden = true; });
+      const setRecall = open => {
+        if ($('#weekly-lesson-voice', app)?.textContent) stopSpeech();
+        practice.open = open;
+        exercises.set(lessonId, practice);
+        showLesson();
+      };
+      on('recall-open', () => setRecall(true));
+      on('recall-close', () => setRecall(false));
+      on('recall-answer', e => {
+        practice.answer = e.target.value;
+        practice.result = '';
+        $('#weekly-recall-result', app).textContent = '';
+      }, 'input');
+      const result = message => { practice.result = message; $('#weekly-recall-result', app).textContent = message; };
+      on('recall', e => {
+        e.preventDefault();
+        const answer = recallAnswer($('#weekly-recall-answer', app).value);
+        result(!answer ? '请先填入词组。' : answer === recallAnswer(quote) ? '答对了。试试换个场景用它。' : '还差一点，可以参考中文提示再试。');
+      }, 'submit');
+      on('recall-reveal', () => result(`答案：${quote}`));
+      on('lesson-write', () => {
+        $('#weekly-writing-label', app).textContent = `用这个词组造句 · ${quote}`;
+        $('#weekly-writing-prompt', app).textContent = lesson?.prompt || '想一个自己遇到过的场景，用这个词组写一句英文。';
+        $('#weekly-sentence', app).focus();
+      });
+      on('lesson-save', () => {
+        const anchorSentence = p.sentences.find(s => isWeeklyPhrase(s, quote)) || p.text;
+        addItem({
+          kind: 'term', termCategory: 'precision', lemma: quote, skeleton: quote,
+          sense: meaning || '', zh: meaning || '', anchorSentence,
+          seeds: [anchorSentence], source: 'weekly-reading', learningStarted: false,
+        });
+        toast('已存入表达库');
+      });
+    }
+    refreshLesson = showLesson;
     function usePhrase(value) {
-      selected = value;
-      pos.selected = value;
+      selected = pos.selected = value;
       pos.reveal = true;
       save();
-      stopNarration();
-      playerState = 'idle';
-      continuous = false;
-      void render().then(() => $('#weekly-sentence', app)?.focus());
+      if (!state.lessons[lessonKey(value)] && !lessonRequests.has(lessonKey(value))) startLesson(value);
+      else showLesson();
+      $('#weekly-lesson', app).scrollIntoView({ block: 'nearest' });
     }
-    app.querySelectorAll('[data-phrase]').forEach(b => b.addEventListener('click', () => usePhrase(focus.phrases[Number(b.dataset.phrase)].quote)));
+    function openPhrase(e) {
+      const marker = e.target.closest('[data-phrase]');
+      if (marker) { e.preventDefault(); usePhrase(focus.phrases[Number(marker.dataset.phrase)].quote); }
+    }
+    on('passage', openPhrase);
+    on('passage', e => { if (e.key === 'Enter' || e.key === ' ') openPhrase(e); }, 'keydown');
     on('selection', () => {
       const value = getSelection()?.toString().trim() || '';
-      if (!value || value.length > 100 || !p.text.includes(value)) { toast('请先在原文中选中一个词或短语'); return; }
+      if (!isWeeklyPhrase(p.text, value)) { toast('请在原文中选中一个词或短语（最多 7 个词）'); return; }
       usePhrase(value);
     });
+    if (selected && isWeeklyPhrase(p.text, selected)) showLesson();
+    let focusSource = state.focus[id] ?? p.focus;
+    refreshPassage = () => {
+      if (!isCurrent(token)) return;
+      const currentMeta = metadata.get(id);
+      const prepare = $('#weekly-prepare', app);
+      prepare.hidden = Boolean(currentMeta);
+      prepare.disabled = batchBusy() || narrationTasks.has(id);
+      prepare.textContent = narrationTasks.has(id) ? '正在准备' : '准备旁白';
+      $('#weekly-play', app).hidden = !currentMeta;
+      $('#weekly-mode', app).disabled = currentMeta?.cuts?.length !== p.sentences.length + 1;
+      $('#weekly-focus', app).disabled = batchBusy() || focusTasks.has(id);
+      $('#weekly-import-open', app).disabled = ['running', 'pausing'].includes(batch?.phase);
+      const source = state.focus[id] ?? p.focus;
+      if (source === focusSource) return;
+      focusSource = source;
+      focus = cleanWeeklyFocus(source, p.text);
+      $('#weekly-passage', app).innerHTML = highlighted(paragraph, focus.phrases);
+      const point = $('#weekly-point', app);
+      point.hidden = !focus.point;
+      $('span', point).textContent = focus.point;
+      $('#weekly-focus', app).textContent = focus.point ? '重新提取重点' : '提取重点';
+    };
     on('sentence', e => {
       const value = pos.drafts[id] = e.target.value;
       $('#weekly-speak', app).disabled = !value.trim();
@@ -493,17 +948,9 @@ export async function viewWeeklyReading(app) {
     }, 'input');
     on('speak', () => void speak((pos.drafts[id] || '').trim()));
     on('voice-stop', () => { stopSpeech(); updateVoiceStatus(''); });
-    on('save', () => {
-      if (!selected) return;
-      const anchorSentence = p.sentences.find(s => s.includes(selected)) || p.text;
-      addItem({
-        kind: 'term', termCategory: 'precision', lemma: selected, skeleton: selected,
-        sense: phrase?.meaning || '', zh: phrase?.meaning || '', anchorSentence,
-        seeds: [anchorSentence], source: 'weekly-reading', learningStarted: false,
-      });
-      toast('已存入表达库');
-    });
     bindImport(token);
+    batchPanel();
+    refreshPassage();
     on('first', async () => { state.mode = 'episode'; save(); await viewWeeklyReading(app); });
   }
   await render();
