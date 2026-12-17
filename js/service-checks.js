@@ -5,7 +5,8 @@ export function serviceFailure(id, error, target) {
     : id === 'weekly-text' || id === 'narration' ? target.weekly
     : target.speech;
   const key = settings.keyField;
-  const model = id === 'narration' ? 'model' : id === 'text' && settings.providerMode === 'custom' ? 'text-model' : key;
+  const model = id === 'narration' ? 'model' : id === 'weekly-text' ? 'tutor-model'
+    : id === 'text' && settings.providerMode === 'custom' ? 'text-model' : key;
   const region = target.region === 'cn' ? '中国大陆' : '海外';
   const withStatus = (message, field) => ({
     message: status ? 'HTTP ' + status + ' · ' + message : message,
@@ -20,7 +21,7 @@ export function serviceFailure(id, error, target) {
   if (status === 403) {
     return withStatus('访问被拒绝。请到对应控制台确认已开通该能力，并授权给当前 Key。', model);
   }
-  if (status === 404 || error?.kind === 'model' || (status === 400 && id === 'narration')) {
+  if (status === 404 || error?.kind === 'model' || (status === 400 && ['narration', 'weekly-text'].includes(id))) {
     return withStatus('请核对模型或接入点标识，以及账号是否有权限使用。', model);
   }
   if (status === 402) return withStatus('请检查对应服务的余额和计费状态。');
@@ -41,7 +42,7 @@ export function serviceFailure(id, error, target) {
     : '没有得到可用的响应。请检查控制台中的服务开通状态，再重试。', model);
 }
 
-export function validateServiceDraft(target, id) {
+export function validateServiceDraft(target, id, { modelOnly = false } = {}) {
   if (id === 'text') {
     const text = target.text;
     if (text.providerMode === 'custom') {
@@ -54,9 +55,13 @@ export function validateServiceDraft(target, id) {
     }
     if (!text.apiKey) return { field: 'text', message: '请填写此文本服务的 API Key。' };
   } else if (id === 'weekly-text' || id === 'narration') {
-    if (!target.weekly.arkApiKey) return { field: target.weekly.keyField, message: '请填写当前地区的方舟 API Key。' };
-    if (id === 'narration' && !validAudioModel(target.weekly.model)) {
-      return { field: 'model', message: '请核对旁白模型 ID 或接入点 ID。' };
+    if (!modelOnly && !target.weekly.arkApiKey) return { field: target.weekly.keyField, message: '请填写当前地区的方舟 API Key。' };
+    const narration = id === 'narration';
+    if (!validArkModel(narration ? target.weekly.model : target.weekly.textModel)) {
+      return {
+        field: narration ? 'model' : 'tutor-model',
+        message: narration ? '请核对旁白模型 ID 或接入点 ID。' : '请核对精读辅导模型 ID 或接入点 ID。',
+      };
     }
   } else if (!target.speech.apiKey) {
     return { field: 'speech', message: '请填写当前地区的语音 API Key。' };
@@ -64,4 +69,4 @@ export function validateServiceDraft(target, id) {
   return null;
 }
 
-export const validAudioModel = value => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,127}$/.test(value);
+const validArkModel = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,127}$/.test(value);

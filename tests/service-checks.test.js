@@ -4,7 +4,7 @@ import { serviceFailure, validateServiceDraft } from '../js/service-checks';
 const draft = {
   region: 'global',
   text: { providerMode: 'profile', apiKey: 'sample-text', keyField: 'text' },
-  weekly: { arkApiKey: 'sample-ark', model: 'seed-audio-1-5', keyField: 'ark' },
+  weekly: { arkApiKey: 'sample-ark', model: 'seed-audio-1-5', textModel: 'ep-weekly-tutor', keyField: 'ark' },
   speech: { apiKey: 'sample-voice', keyField: 'speech' },
 };
 
@@ -25,9 +25,17 @@ describe('service diagnostics', () => {
     expect(validateServiceDraft({ ...draft, speech: { ...draft.speech, apiKey: '' } }, 'asr').field).toBe('speech');
     expect(validateServiceDraft(draft, 'narration')).toBeNull();
     expect(serviceFailure('narration', { status: 403 }, draft).field).toBe('model');
+    expect(serviceFailure('weekly-text', { status: 404 }, draft).field).toBe('tutor-model');
+    expect(serviceFailure('weekly-text', { status: 401 }, draft).field).toBe('ark');
     expect(serviceFailure('asr', { code: 'HTTP_403' }, draft).field).toBe('speech');
     expect(serviceFailure('narration', { status: 429 }, draft).field).toBeUndefined();
     expect(serviceFailure('asr', { code: 'NETWORK' }, draft).message).toContain('网络');
+  });
+
+  it('flags an invalid tutor endpoint without blocking a valid narration test', () => {
+    const config = { ...draft, weekly: { ...draft.weekly, textModel: 'https://host.test/api/v3' } };
+    expect(validateServiceDraft(config, 'weekly-text')).toMatchObject({ field: 'tutor-model' });
+    expect(validateServiceDraft(config, 'narration')).toBeNull();
   });
 
   it('blocks an invalid custom endpoint before it can receive the key', () => {

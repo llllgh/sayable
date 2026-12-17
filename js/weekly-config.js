@@ -10,24 +10,33 @@ const modelIds = {
   global: 'dola-seed-audio-1-5-261128',
 };
 
-export const weeklyDefaultModel = region => modelIds[region];
 export const sharesArkKey = (text, provider) => text.providerMode === 'custom'
   ? (text.baseUrl || '').trim().replace(/\/+$/, '') === provider.baseUrl
   : text.textProviderId === provider.id;
+
+export function resolveWeeklyModels(region, provider, text, { tutorModel = '', audioModel = '' } = {}) {
+  const usesCustomArk = text.providerMode === 'custom' && sharesArkKey(text, provider);
+  const defaultTutor = (usesCustomArk && text.model?.trim()) || provider.defaultModel;
+  const defaultAudio = modelIds[region];
+  return {
+    model: String(audioModel).trim() || defaultAudio,
+    textModel: String(tutorModel).trim() || defaultTutor,
+    defaultAudio, defaultTutor, usesCustomArk,
+  };
+}
 
 export async function weeklyConfig() {
   const settings = S.state.settings;
   const region = settings.serviceRegion;
   const provider = getTextProviderProfile(defaultTextProviderId(region), region);
-  const custom = settings.providerMode === 'custom'
-    && (settings.baseUrl || '').trim().replace(/\/+$/, '') === provider.baseUrl;
   const usingArk = sharesArkKey(settings, provider);
   const arkApiKey = (usingArk && settings.apiKey) || await getTextProviderApiKey(provider.id);
   const speechApiKey = await getSpeechApiKey(region);
   return {
-    region, provider, usingArk, custom, arkApiKey, speechApiKey,
-    model: settings.weeklyAudioModels?.[region] || modelIds[region],
-    defaultModel: modelIds[region],
-    textModel: custom ? settings.model || provider.defaultModel : provider.defaultModel,
+    region, provider, usingArk, arkApiKey, speechApiKey,
+    ...resolveWeeklyModels(region, provider, settings, {
+      tutorModel: settings.weeklyTutorModels?.[region],
+      audioModel: settings.weeklyAudioModels?.[region],
+    }),
   };
 }

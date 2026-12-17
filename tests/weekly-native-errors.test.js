@@ -14,7 +14,7 @@ vi.mock('@capacitor/filesystem', () => ({
 }));
 vi.mock('../js/weekly-config.js', () => ({ weeklyConfig: config }));
 
-import { nativeWeeklyFocus, nativeWeeklyNarration, nativeWeeklySpeak } from '../js/weekly-native.js';
+import { nativeWeeklyFocus, nativeWeeklyNarration, nativeWeeklySpeak, probeWeeklyText } from '../js/weekly-native.js';
 
 const text = 'A sentence to check weekly reading errors.';
 const paragraph = { text, sentences: [text] };
@@ -56,6 +56,18 @@ describe('weekly reading configuration recovery', () => {
     await expect(nativeWeeklyFocus(paragraph)).rejects.toMatchObject({
       field: undefined, message: '提取重点失败：BytePlus ModelArk。未收到服务响应。请检查网络连接，稍后重试。',
     });
+  });
+
+  it('uses the tutor endpoint for both practice and testing, and routes model failures to that field', async () => {
+    post.mockResolvedValue({ status: 404 });
+    await expect(nativeWeeklyFocus(paragraph)).rejects.toMatchObject({ field: 'tutor-model', status: 404 });
+    await expect(probeWeeklyText({ ...settings, textModel: 'unsaved-tutor' })).rejects.toMatchObject({
+      field: 'tutor-model', status: 404,
+    });
+    expect(post.mock.calls.map(([request]) => [request.url, request.data.model])).toEqual([
+      [settings.provider.baseUrl + '/responses', settings.textModel],
+      [settings.provider.baseUrl + '/responses', 'unsaved-tutor'],
+    ]);
   });
 
   it('points TTS authentication to the voice key even without an Ark key', async () => {

@@ -162,7 +162,7 @@ export async function viewWeeklyReading(app) {
       button.className = 'btn btn-ghost weekly-error-action';
       status.after(button);
     }
-    button.textContent = { ark: '修改方舟 Key', speech: '检查语音配置', model: '检查旁白模型' }[field];
+    button.textContent = { ark: '修改方舟 Key', speech: '检查语音配置', model: '检查旁白模型', 'tutor-model': '检查精读辅导模型' }[field];
     button.onclick = () => serviceSetup(() => {
       if (!alive()) return;
       if (onSaved) onSaved();

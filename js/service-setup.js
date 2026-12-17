@@ -5,9 +5,9 @@ import { setTextProviderApiKey } from '../src/platform/secure';
 import { $, $$, closeSheet, esc, openSheet, toast } from './ui.js';
 import * as S from './store.js';
 import { testProvider } from './llm.js';
-import { nativeWeeklyReading, sharesArkKey, weeklyDefaultModel } from './weekly-config.js';
+import { nativeWeeklyReading, resolveWeeklyModels, sharesArkKey } from './weekly-config.js';
 import { nativeWeeklySpeak, probeWeeklyNarration, probeWeeklyText } from './weekly-native.js';
-import { serviceFailure, validateServiceDraft, validAudioModel } from './service-checks.js';
+import { serviceFailure, validateServiceDraft } from './service-checks.js';
 import { bindSecretVisibility, secretInputHTML } from './secret-input.js';
 import './service-setup.css';
 
@@ -18,7 +18,7 @@ const keyInput = (id, label, help) => '<label class="fld"><span id="setup-label-
   '</span>' + secretInputHTML('setup-' + id, '') + '<small id="setup-help-' + id + '">' + esc(help) + '</small></label>';
 const fieldLabel = {
   text: '修改文本 Key', ark: '修改方舟 Key', speech: '修改语音 Key',
-  model: '检查旁白模型', provider: '选择文本服务',
+  model: '检查旁白模型', 'tutor-model': '检查精读辅导模型', provider: '选择文本服务',
   url: '检查服务地址', 'text-model': '检查文本模型',
 };
 const checks = [
@@ -84,7 +84,8 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
             url: sameRegion ? settings.baseUrl : '',
             textModel: sameRegion ? settings.model : '',
             voiceMode: settings.voiceMode === 'cloud' ? 'cloud' : 'system',
-            audioModel: settings.weeklyAudioModels?.[region] || weeklyDefaultModel(region),
+            tutorModel: settings.weeklyTutorModels?.[region] || '',
+            audioModel: settings.weeklyAudioModels?.[region] || '',
             textKeys: {}, arkKey: '', speechKey: '',
           };
           session.set(region, form);
@@ -118,10 +119,9 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
       const shared = sharesArkKey(text, ark);
       const weekly = {
         region, provider: ark,
-        arkApiKey: shared ? text.apiKey : form.arkKey.trim() || saved.keys[ark.id],
+        arkApiKey: (shared ? text.apiKey : form.arkKey.trim()) || saved.keys[ark.id],
         keyField: shared ? 'text' : 'ark',
-        model: form.audioModel.trim() || weeklyDefaultModel(region),
-        textModel: shared && custom ? text.model || ark.defaultModel : ark.defaultModel,
+        ...resolveWeeklyModels(region, ark, text, form),
       };
       const speech = {
         keyField: 'speech', serviceRegion: region, voiceMode: form.voiceMode,
@@ -135,7 +135,6 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
     function focusField(id) {
       if (!current) return;
       if (id === 'ark' && draft().shared) id = 'text';
-      if (id === 'model') get('audio-options').open = true;
       if (id === 'url' || id === 'text-model') get('custom').open = true;
       const input = get(id);
       input?.focus({ preventScroll: true });
@@ -152,7 +151,7 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
         '<label class="fld"><span>1. 选择使用哪个地区的账号</span><select id="setup-region">' +
         opt('cn', region, '中国大陆 · 火山引擎') + opt('global', region, '海外 · BytePlus / Gemini') +
         '</select><small id="setup-region-note"></small></label>' +
-        '<section class="setup-section"><h4>2. 核对凭据</h4>' +
+        '<section class="setup-section"><h4>2. 配置凭据和模型</h4>' +
         '<label class="fld"><span>文本服务</span><select id="setup-provider">' +
         textProvidersForRegion(region).map(p => opt(p.id, form.providerId, p.label)).join('') +
         opt('custom', form.providerId, '自定义接入点') + '</select></label>' +
@@ -163,13 +162,16 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
           .map(([id, label]) => opt(id, form.protocol, label)).join('') +
         '</select></label><label class="fld"><span>服务地址</span><input id="setup-url" type="url" ' + inputAttrs + '></label>' +
         '<label class="fld"><span>文本模型名 / 接入点 ID</span><input id="setup-text-model" ' + inputAttrs + '></label></details>' +
-        (nativeWeeklyReading ? '<div id="setup-separate-ark">' + keyInput('ark', ark.label + ' API Key（精读）', '用于旁白、重点和词组练习。') + '</div>' : '') +
         keyInput('speech', profile.speech.label + ' API Key', '用于语音识别和朗读，同一个 Key 只填一次。') +
         '<label class="fld"><span>日常练习语音</span><select id="setup-voice-mode">' +
         opt('system', form.voiceMode, '使用系统语音') + opt('cloud', form.voiceMode, '使用云端语音') +
         '</select><small>精读仍会使用上面的云端语音 Key。</small></label>' +
-        (nativeWeeklyReading ? '<details class="advanced" id="setup-audio-options"><summary>旁白模型（通常无需修改）</summary>' +
-          '<label class="fld"><span>Seed Audio 1.5 模型 ID / 接入点 ID</span><input id="setup-model" maxlength="128" ' + inputAttrs + '></label></details>' : '') +
+        (nativeWeeklyReading ? '<div class="setup-section" id="setup-weekly-models"><h4>每周精读</h4>' +
+          '<div id="setup-separate-ark">' + keyInput('ark', ark.label + ' API Key（精读）', '两个精读模型共用这个 Key。') + '</div>' +
+          '<label class="fld"><span>精读辅导 · 模型 ID / 接入点 ID</span><input id="setup-tutor-model" maxlength="128" ' + inputAttrs + '>' +
+          '<small id="setup-help-tutor-model"></small></label>' +
+          '<label class="fld"><span>精读旁白 · 模型 ID / 接入点 ID</span><input id="setup-model" maxlength="128" ' + inputAttrs + '>' +
+          '<small>填写当前地区已开通的 Seed Audio 1.5 模型 ID 或接入点 ID。留空使用输入框显示的默认模型；账号仍须有调用权限。</small></label></div>' : '') +
         '</section><section class="setup-section" id="setup-checks"><div class="setup-section-head"><h4>3. 逐项验证</h4>' +
         '<button type="button" class="btn btn-sm btn-ghost" id="setup-test-all">全部测试</button></div>' +
         '<p class="tiny">用固定短句验证，不发送学习内容、不修改配置。测试可能产生少量用量。</p>' +
@@ -180,6 +182,7 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
       get('url').value = form.url;
       get('text-model').value = form.textModel;
       get('custom').open = form.providerId === 'custom';
+      if (get('tutor-model')) get('tutor-model').value = form.tutorModel;
       if (get('model')) get('model').value = form.audioModel;
       get('text').value = form.textKeys[form.providerId] || '';
       if (get('ark')) get('ark').value = form.arkKey;
@@ -210,6 +213,7 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
       edit('url', v => { form.url = v; });
       edit('text-model', v => { form.textModel = v; });
       edit('protocol', v => { form.protocol = v; });
+      edit('tutor-model', v => { form.tutorModel = v; });
       edit('model', v => { form.audioModel = v; });
       edit('voice-mode', v => { form.voiceMode = v; });
       get('back')?.addEventListener('click', back);
@@ -232,6 +236,12 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
       get('region-note').textContent = '已保存：' + regionLabel(S.state.settings.serviceRegion) + '。切换地区后需保存才会生效。';
       get('custom').hidden = d.text.providerMode !== 'custom';
       if (get('separate-ark')) get('separate-ark').hidden = d.shared;
+      if (get('tutor-model')) {
+        get('tutor-model').placeholder = d.weekly.defaultTutor;
+        get('help-tutor-model').textContent = '用于提取重点和词组练习。填当前地区支持 Responses API 的方舟文本接入点；留空' +
+          (d.weekly.usesCustomArk ? '沿用上方自定义方舟模型。' : '使用输入框显示的默认模型。');
+        get('model').placeholder = d.weekly.defaultAudio;
+      }
       get('text').placeholder = keyPlaceholder(d.oldKey);
       get('label-text').textContent = (d.text.providerMode === 'custom' ? '自定义服务' : d.provider.label) + ' API Key';
       get('help-text').textContent = (d.shared && nativeWeeklyReading ? '精读辅导和旁白共用此 Key。' :
@@ -343,10 +353,11 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
       const d = draft();
       const invalid = d.text.providerMode === 'custom' ? validateServiceDraft(d, 'text') : null;
       if (invalid) { update(invalid.message); focusField(invalid.field); return; }
-      if (nativeWeeklyReading && !validAudioModel(d.weekly.model)) {
-        update('请核对旁白模型 ID 或接入点 ID。');
-        focusField('model');
-        return;
+      if (nativeWeeklyReading) {
+        for (const id of ['weekly-text', 'narration']) {
+          const issue = validateServiceDraft(d, id, { modelOnly: true });
+          if (issue) { update(issue.message); focusField(issue.field); return; }
+        }
       }
       const verifiedText = results.text?.state === 'pass' ? results.text : null;
       ++revision;
@@ -363,8 +374,10 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
         if (verifiedText) S.state.settings.supportsJsonMode = verifiedText.jsonMode;
         else if (textChanged) S.state.settings.supportsJsonMode = null;
         if (nativeWeeklyReading) {
-          const models = S.state.settings.weeklyAudioModels;
-          S.state.settings.weeklyAudioModels = { ...models, [d.region]: d.weekly.model };
+          const { tutorModel, audioModel } = current.form;
+          const s = S.state.settings;
+          s.weeklyTutorModels = { ...s.weeklyTutorModels, [d.region]: tutorModel.trim() };
+          s.weeklyAudioModels = { ...s.weeklyAudioModels, [d.region]: audioModel.trim() };
         }
         await S.setProviderConfig(d.text);
         await S.setSpeechConfig(d.speech);

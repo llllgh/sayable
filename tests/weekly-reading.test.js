@@ -216,6 +216,32 @@ describe('weekly reading credentials', () => {
     expect(await weeklyConfig()).toMatchObject({ arkApiKey: '', speechApiKey: '', usingArk: false });
     expect(getTextProviderApiKey).toHaveBeenCalledWith('modelark-cn');
   });
+
+  it('uses independent weekly endpoints for the selected region even when daily text uses Gemini', async () => {
+    Object.assign(settings, {
+      serviceRegion: 'global', providerMode: 'profile', textProviderId: 'google-gemini',
+      weeklyTutorModels: { global: 'ep-weekly-global', cn: 'ep-weekly-cn' },
+      weeklyAudioModels: { global: 'ep-narration-global', cn: 'ep-narration-cn' },
+    });
+    getTextProviderApiKey.mockResolvedValue('stored-modelark');
+    getSpeechApiKey.mockResolvedValue('');
+    expect(await weeklyConfig()).toMatchObject({
+      textModel: 'ep-weekly-global', model: 'ep-narration-global', arkApiKey: 'stored-modelark',
+    });
+    settings.serviceRegion = 'cn';
+    expect(await weeklyConfig()).toMatchObject({ textModel: 'ep-weekly-cn', model: 'ep-narration-cn' });
+  });
+
+  it('keeps the previous custom Ark tutor when the new field is blank', async () => {
+    Object.assign(settings, {
+      serviceRegion: 'global', providerMode: 'custom', baseUrl: 'https://ark.ap-southeast.bytepluses.com/api/v3/',
+      model: 'ep-existing-ark', apiKey: 'stored-modelark', weeklyTutorModels: { global: '' },
+    });
+    getSpeechApiKey.mockResolvedValue('');
+    expect(await weeklyConfig()).toMatchObject({
+      textModel: 'ep-existing-ark', defaultTutor: 'ep-existing-ark', model: 'dola-seed-audio-1-5-261128',
+    });
+  });
 });
 
 describe('weekly narration alignment', () => {
