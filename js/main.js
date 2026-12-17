@@ -1,6 +1,7 @@
 /* main.js — 路由与启动 */
 import * as S from './store.js';
 import { $, $$, closeSheet, toast } from './ui.js';
+import { serviceSetup } from './service-setup.js';
 import {
   bindRouter,
   openQuickCapture,
@@ -122,7 +123,7 @@ function refreshSettings() {
   if (app.dataset.route === 'weekly') void weeklyReading?.viewWeeklyReading(app);
 }
 $('#btn-settings').addEventListener('click', () => settingsSheet(refreshSettings));
-$('#mode-chip').addEventListener('click', () => settingsSheet(refreshSettings));
+$('#mode-chip').addEventListener('click', () => serviceSetup(refreshSettings));
 $$('#sheet [data-close]').forEach(el => el.addEventListener('click', closeSheet));
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 window.addEventListener('hashchange', () => {

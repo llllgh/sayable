@@ -40,6 +40,9 @@
 .weekly-reading textarea{padding:10px 12px;background:var(--surface);border:1px solid var(--line-2);border-radius:var(--r-m);width:100%;resize:vertical}
 .weekly-note{color:var(--fg-2);font-size:13px}
 .weekly-note:not(:empty){margin-top:6px}
+.weekly-error-action{margin-block:8px 4px}
+.weekly-settings-context{margin-bottom:12px;padding:10px 12px;background:var(--acc-bg);border-radius:var(--r-m)}
+.weekly-settings-region{margin-bottom:12px;color:var(--fg-2);font-size:13px}
 .weekly-batch{margin-bottom:14px}
 .weekly-batch dl{display:grid;grid-template-columns:minmax(0,1fr) max-content;column-gap:12px;margin:8px 0;font-size:14px}
 .weekly-batch dl div{display:grid;grid-column:1/-1;grid-template-columns:minmax(0,1fr) max-content;grid-template-columns:subgrid;align-items:baseline;column-gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}

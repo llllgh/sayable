@@ -2,7 +2,8 @@ import { $, esc, toast } from './ui.js';
 import { addItem } from './store.js';
 import { MAX_WEEKLY_SOURCE_CHARACTERS, parseWeeklySource, readWeeklySourceFile, validateWeeklySource, weeklyHash } from './weekly-source.js';
 import { cleanWeeklyFocus, isWeeklyPhrase, recallAnswer, weeklyPhraseOffset } from './weekly-phrases.js';
-import { nativeWeeklyReading, weeklyConfig, weeklySettings } from './weekly-config.js';
+import { nativeWeeklyReading, weeklyConfig } from './weekly-config.js';
+import { serviceSetup } from './service-setup.js';
 import { nativeWeeklyAudioMeta, nativeWeeklyFocus, nativeWeeklyLesson, nativeWeeklyNarration, nativeWeeklySpeak } from './weekly-native.js';
 import { estimateWeeklyBatch, planWeeklyBatch, runWeeklyBatch } from './weekly-batch.js';
 import './weekly-reading.css';
@@ -110,7 +111,7 @@ export async function viewWeeklyReading(app) {
       const missing = [!config.arkApiKey ? '方舟 API Key' : '', !config.speechApiKey ? '语音 API Key' : ''].filter(Boolean).join('、');
       app.innerHTML = `<div class="view weekly-reading"><h1>每周精读</h1><p>请填写${missing}后开始精读。</p>
         <button type="button" class="btn btn-pri" id="weekly-configure">填写精读配置</button></div>`;
-      $('#weekly-configure', app).onclick = () => weeklySettings(() => { if (alive()) void viewWeeklyReading(app); });
+      $('#weekly-configure', app).onclick = () => serviceSetup(() => { if (alive()) void viewWeeklyReading(app); });
       return;
     }
   }
@@ -146,9 +147,34 @@ export async function viewWeeklyReading(app) {
     return metadata.get(id) || null;
   }
 
-  function updateVoiceStatus(message, target = 'voice-status') {
+  function showStatus(target, message, onSaved) {
     const status = $(`#weekly-${target}`, app);
-    if (status) status.textContent = message;
+    if (!status) return;
+    const text = typeof message === 'string' ? message : message?.message || '';
+    if (status.textContent !== text) status.textContent = text;
+    const field = nativeWeeklyReading ? message?.field : null;
+    let button = status.nextElementSibling;
+    if (!button?.classList.contains('weekly-error-action')) button = null;
+    if (!field) { button?.remove(); return; }
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-ghost weekly-error-action';
+      status.after(button);
+    }
+    button.textContent = { ark: '修改方舟 Key', speech: '检查语音配置', model: '检查旁白模型' }[field];
+    button.onclick = () => serviceSetup(() => {
+      if (!alive()) return;
+      if (onSaved) onSaved();
+      else showStatus(target, '配置已保存，请重试。');
+    }, { field, message: text, check: {
+      narration: 'narration', focus: 'weekly-text', lesson: 'weekly-text',
+      verify: 'asr', speak: 'weekly-tts',
+    }[message.stage] });
+  }
+
+  function updateVoiceStatus(message, target = 'voice-status') {
+    showStatus(target, message);
   }
 
   async function speak(text, status = 'voice-status') {
@@ -234,7 +260,7 @@ export async function viewWeeklyReading(app) {
       if (speechCache.size >= 6) speechCache.delete(speechCache.keys().next().value);
       speechCache.set(text, chunks);
     } catch (error) {
-      if (active()) { stopSpeech(); say(error.message || '朗读暂时不可用'); }
+      if (active()) { stopSpeech(); say(error?.message ? error : '朗读暂时不可用'); }
     }
   }
 
@@ -313,8 +339,10 @@ export async function viewWeeklyReading(app) {
       play.setAttribute('aria-pressed', String(playerState === 'playing' && !continuous));
     }
     if (full) full.textContent = continuous ? '停止连播' : '连续播放';
-    const status = $('#weekly-status', app);
-    if (status) status.textContent = notice;
+    showStatus('status', notice, () => {
+      notice = '配置已保存。请再次点「准备旁白」。';
+      renderControls();
+    });
   }
 
   function change(index, sentence = 0) {
@@ -377,9 +405,13 @@ export async function viewWeeklyReading(app) {
     const preview = $('#weekly-batch-preview', node);
     preview.hidden = phase !== 'preview';
     $('#weekly-read', node).hidden = phase === 'preview';
-    const status = $('#weekly-batch-status', node);
     const message = batch?.message || (ready ? '整篇已就绪' + (ready.unaligned ? ` · ${ready.unaligned} 段仅支持整段播放` : '') : '');
-    if (status.textContent !== message) status.textContent = message;
+    showStatus('batch-status', batch?.error ? { message, field: batch.error.field, stage: batch.error.stage } : message, () => {
+      if (!batch || batch.phase !== 'stopped') return;
+      batch.message = '配置已保存。继续准备时会跳过已保存的内容。';
+      batch.error = undefined;
+      batchPanel();
+    });
     if (phase !== 'preview' || preview.dataset.quote === String(batch.quoteId)) return;
     preview.dataset.quote = String(batch.quoteId);
     const quote = batch.estimate;
@@ -465,7 +497,8 @@ export async function viewWeeklyReading(app) {
     });
     if (!alive() || job !== batch) return;
     if (result.failed) {
-      job.message = `第 ${result.paragraphNumber} 段${result.failed}失败，已暂停。${result.error?.message || '可以继续准备。'}`;
+      job.error = result.error;
+      job.message = `已暂停在第 ${result.paragraphNumber} 段。${result.error?.message || `${result.failed}失败，可以继续准备。`}`;
     } else if (job.phase === 'pausing') {
       job.message = '已暂停；继续时会跳过已保存的内容。';
     } else if (result.mismatched) {
@@ -705,7 +738,7 @@ export async function viewWeeklyReading(app) {
             </div>
           </div>
         </div>
-        <p id="weekly-status" class="weekly-note" role="status">${esc(notice)}</p>
+        <p id="weekly-status" class="weekly-note" role="status"></p>
         <details id="weekly-transcript" ${pos.reveal ? 'open' : ''}>
           <summary>看原文与重点</summary>
           <p class="weekly-text" lang="en" id="weekly-passage">${highlighted(paragraph, focus.phrases)}</p>
@@ -785,7 +818,7 @@ export async function viewWeeklyReading(app) {
       refreshPassage();
       let message;
       try { await task; message = '旁白已就绪'; }
-      catch (error) { message = error.message || '旁白生成失败，请重试'; }
+      catch (error) { message = error?.message ? error : '旁白生成失败，请重试'; }
       if (!alive()) return;
       if (current().text === p.text) { notice = message; renderControls(); }
       refreshPassage();
@@ -793,12 +826,12 @@ export async function viewWeeklyReading(app) {
     on('focus', async e => {
       if (batchBusy()) return;
       e.currentTarget.disabled = true;
-      $('#weekly-focus-status', app).textContent = '正在提取…';
+      showStatus('focus-status', '正在提取…');
       let message = '';
       try { await prepareFocus(p, id); }
-      catch (error) { message = error.message; }
+      catch (error) { message = error?.message ? error : '提取重点失败，请重试。'; }
       if (!alive()) return;
-      if (current().text === p.text) $('#weekly-focus-status', app).textContent = message;
+      if (current().text === p.text) showStatus('focus-status', message);
       refreshPassage();
     });
     function lessonKey(quote) { return `v1:${id}:${quote}`; }
@@ -815,7 +848,7 @@ export async function viewWeeklyReading(app) {
           if (keys.length > 100) delete state.lessons[keys[0]];
           lessonRequests.delete(lessonId);
           save();
-        }, error => lessonRequests.set(lessonId, { error: error.message || '可重试词组练习' }))
+        }, error => lessonRequests.set(lessonId, { error: error?.message ? error : '生成词组练习失败，请重试。' }))
         .finally(() => { if (alive()) refreshLesson(); });
       refreshLesson();
     }
@@ -847,8 +880,9 @@ export async function viewWeeklyReading(app) {
             <input type="text" id="weekly-recall-answer" maxlength="100" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="填入缺少的词组" value="${esc(practice.answer || '')}">
             <div class="weekly-actions"><button type="submit" class="btn btn-ghost">核对</button><button type="button" id="weekly-recall-reveal" class="btn-text">看答案</button><button type="button" id="weekly-recall-close" class="btn-text">返回用法</button></div>
             <p id="weekly-recall-result" role="status">${esc(practice.result || '')}</p>
-          </form>` : `<p class="weekly-note" role="status">${esc(pending?.error || (pending?.pending ? '正在准备词组练习…' : ''))}</p>${!pending?.pending ? `<button type="button" id="weekly-lesson-retry" class="btn-text">${pending?.error ? '重试' : '准备词组练习'}</button>` : ''}</div>`}
+          </form>` : `<p id="weekly-lesson-status" class="weekly-note" role="status"></p>${!pending?.pending ? `<button type="button" id="weekly-lesson-retry" class="btn-text">${pending?.error ? '重试' : '准备词组练习'}</button>` : ''}</div>`}
         <div class="weekly-actions" id="weekly-lesson-actions" ${practice.open ? 'hidden' : ''}><button type="button" class="btn btn-ghost" id="weekly-lesson-write">自己造句</button><button type="button" class="btn-text" id="weekly-lesson-save">存入表达库</button></div>`;
+      showStatus('lesson-status', pending?.error || (pending?.pending ? '正在准备词组练习…' : ''));
       on('lesson-close', () => {
         if ($('#weekly-lesson-voice', app)?.textContent) stopSpeech();
         selected = pos.selected = undefined;

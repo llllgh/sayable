@@ -4,8 +4,9 @@
 import * as S from './store.js';
 import * as L from './llm.js';
 import * as SP from './speech.js';
-import { createIcons, Eye, EyeOff } from 'lucide';
-import { nativeWeeklyReading, weeklySettings } from './weekly-config.js';
+import { bindSecretVisibility, secretInputHTML } from './secret-input.js';
+import { serviceSetup } from './service-setup.js';
+import { nativeWeeklyReading } from './weekly-config.js';
 import { esc, skel, $, $$, toast, openSheet, closeSheet, ago, inWords, words, ladderHTML, srcPill, thinking } from './ui.js';
 import { go, drillCard, cueFor, itemSheet, openQuickCapture } from './views.js';
 import {
@@ -1184,37 +1185,6 @@ function providerOptionsHTML(region, selectedId) {
     .join('');
 }
 
-function secretInputHTML(id, placeholder, extraAttributes = '') {
-  return `<div class="secret-field">
-    <input type="password" id="${id}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="${esc(placeholder)}" ${extraAttributes} />
-    <button type="button" class="secret-toggle" data-secret-target="${id}" aria-controls="${id}" aria-label="显示 API Key" aria-pressed="false" title="显示 API Key">
-      <i data-lucide="eye" aria-hidden="true"></i>
-    </button>
-  </div>`;
-}
-
-function bindSecretVisibility() {
-  const renderIcons = () => createIcons({
-    icons: { Eye, EyeOff },
-    attrs: { 'aria-hidden': 'true' },
-  });
-
-  $$('[data-secret-target]').forEach((button) => {
-    button.addEventListener('click', () => {
-      const input = $(`#${button.dataset.secretTarget}`);
-      const revealed = input.type === 'password';
-      input.type = revealed ? 'text' : 'password';
-      button.setAttribute('aria-pressed', String(revealed));
-      button.setAttribute('aria-label', revealed ? '隐藏 API Key' : '显示 API Key');
-      button.title = revealed ? '隐藏 API Key' : '显示 API Key';
-      button.innerHTML = `<i data-lucide="${revealed ? 'eye-off' : 'eye'}" aria-hidden="true"></i>`;
-      renderIcons();
-      input.focus({ preventScroll: true });
-    });
-  });
-  renderIcons();
-}
-
 export function onboardingSheet(onReady) {
   const s = S.state.settings;
   let serviceRegion = initialOnboardingRegion(
@@ -1365,72 +1335,15 @@ export function onboardingSheet(onReady) {
 export function settingsSheet(onChange) {
   const s = S.state.settings;
   const usage = S.llmUsage();
-  const region = s.serviceRegion || 'cn';
-  const speechProfile = getServiceProfile(region);
-  const textProvider = getTextProviderProfile(s.textProviderId, region);
-  const profileLabel = `${speechProfile.label} · ${textProvider.label}`;
   openSheet('设置', `
     <button type="button" class="settings-profile" id="settings-profile">
       <span><strong>学习偏好</strong><small>英语水平、常用场景与表达目标</small></span>
       <svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
     </button>
-    ${nativeWeeklyReading ? `<button type="button" class="settings-profile" id="settings-weekly">
-      <span><strong>精读语音配置</strong><small>方舟 Key 用于文章旁白，语音 Key 用于即时朗读</small></span>
+    <button type="button" class="settings-profile" id="settings-services">
+      <span><strong>模型与语音配置</strong><small>${s.serviceRegion === 'global' ? '海外' : '中国大陆'} · 查看配置并测试文本、语音和精读</small></span>
       <svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
-    </button>` : ''}
-    <div class="card ${S.isLive() ? 'acc' : 'warm'}" style="margin-bottom:16px">
-      <p class="zh" style="font-weight:600">${S.isLive() ? '模型已接入' : '尚未接入模型'}</p>
-      <p class="tiny zh" style="margin-top:5px">${S.isLive()
-        ? `${profileLabel}配置已启用。学习记录保存在本机，凭证单独安全存放。`
-        : '记录可离线保存；分析、压缩和判卷需要先验证模型凭证。'}</p>
-    </div>
-
-    <label class="fld"><span>服务区域</span>
-      <div class="seg" id="s-region">
-        <button type="button" data-region="cn" class="${region === 'cn' ? 'on' : ''}">中国大陆</button>
-        <button type="button" data-region="global" class="${region === 'global' ? 'on' : ''}">海外</button>
-      </div>
-    </label>
-    <label class="fld"><span>文本模型服务</span>
-      <select id="s-provider" ${s.providerMode === 'custom' ? 'disabled' : ''}>${providerOptionsHTML(region, textProvider.id)}</select>
-    </label>
-    <label class="fld"><span id="s-key-label">${s.providerMode === 'custom' ? '自定义服务' : esc(textProvider.label)} API Key</span>
-      ${secretInputHTML('s-key', s.apiKey ? '已安全保存；留空表示不修改' : textProvider.keyPlaceholder)}
-      <small id="s-key-help">${s.providerMode === 'custom' ? '使用自定义接入点对应的 API Key。' : esc(textProvider.keyHelp)}</small>
-    </label>
-    <details class="advanced" ${s.providerMode === 'custom' ? 'open' : ''}>
-      <summary>高级模型配置</summary>
-      <label class="toggle-row"><span><b>覆盖区域默认值</b><small>用于自定义模型接入点</small></span>
-        <input type="checkbox" id="s-custom" ${s.providerMode === 'custom' ? 'checked' : ''} /></label>
-      <label class="fld"><span>协议</span><select id="s-proto">
-        <option value="chat_completions" ${s.protocol === 'chat_completions' ? 'selected' : ''}>Chat Completions</option>
-        <option value="responses" ${s.protocol === 'responses' ? 'selected' : ''}>Responses API</option>
-        <option value="anthropic_messages" ${s.protocol === 'anthropic_messages' ? 'selected' : ''}>Anthropic Messages</option>
-        <option value="gemini" ${s.protocol === 'gemini' ? 'selected' : ''}>Google Gemini</option>
-      </select></label>
-      <label class="fld"><span>Base URL</span><input type="url" id="s-url" value="${esc(s.baseUrl)}" placeholder="输入自定义 Base URL" />
-        <small id="s-gemini-help" ${s.protocol === 'gemini' ? '' : 'hidden'}>Google 原生接口填 https://generativelanguage.googleapis.com/v1beta；模型名无需填写请求路径。</small>
-      </label>
-      <label class="fld"><span>模型名 / Endpoint ID</span><input type="text" id="s-mdl" value="${esc(s.model)}" placeholder="输入自定义模型标识" /></label>
-    </details>
-    <div class="row"><button class="btn btn-pri grow" id="s-test">测一下并保存</button><button class="btn btn-ghost" id="s-save">仅保存</button></div>
-    <p class="tiny zh" id="s-test-result" style="margin-top:10px">Key 在 Android 上写入 Keystore 加密存储，不进 SQLite、日志或导出文件。</p>
-
-    <div class="sec" style="margin-top:20px"><span class="eyebrow">语音</span><hr/></div>
-    <label class="fld" style="margin-top:10px"><span>语音模式</span>
-      <div class="seg" id="s-voice-mode">
-        <button type="button" data-mode="system" class="${s.voiceMode !== 'cloud' ? 'on' : ''}">系统语音</button>
-        <button type="button" data-mode="cloud" class="${s.voiceMode === 'cloud' ? 'on' : ''}">云端增强</button>
-      </div>
-    </label>
-    <div id="s-cloud-fields" ${s.voiceMode === 'cloud' ? '' : 'hidden'}>
-      <label class="fld"><span>${esc(speechProfile.speech.label)} API Key</span>
-        ${secretInputHTML('s-speech-key', s.speechApiKey ? '已安全保存；留空表示不修改' : speechProfile.speech.keyPlaceholder)}
-        <small>${esc(speechProfile.speech.keyHelp)}</small>
-      </label>
-      <button class="btn btn-sm btn-ghost btn-blk" id="s-test-speech">试听云端语音</button>
-      <p class="tiny zh" id="s-speech-result" style="margin-top:8px">录音仅在识别时发送，不写入数据库或备份。</p>
-    </div>
+    </button>
 
     <div class="sec" style="margin-top:20px"><span class="eyebrow">调用护栏</span><hr/></div>
     <div class="kv"><b>今天</b><span>${usage.todayCalls} / ${Number(s.dailyLimit || 60)} 次</span></div>
@@ -1451,6 +1364,8 @@ export function settingsSheet(onChange) {
     </div>
     <button class="btn btn-sm btn-ghost btn-blk" id="s-test-notification" style="margin-top:8px">发送测试通知</button>
 
+    <button class="btn btn-pri btn-blk" id="s-save" style="margin-top:12px">保存提醒与调用设置</button>
+
     <div class="sec" style="margin-top:20px"><span class="eyebrow">数据</span><hr/></div>
     <div class="row" style="margin-top:10px">
       <button class="btn btn-sm btn-ghost grow" id="s-exp">导出 JSON</button>
@@ -1462,71 +1377,8 @@ export function settingsSheet(onChange) {
     <div class="sec" style="margin-top:20px"><span class="eyebrow">关于</span><hr/></div>
     <p class="zh" style="margin-top:12px;font-size:22px;font-weight:700">Locue</p>
     <p class="tiny zh" style="margin-top:9px">模型与语音请求从设备直接发送到所选服务；学习记录只保存在本机。</p>`, () => {
-    bindSecretVisibility();
     $('#settings-profile').addEventListener('click', profileSheet);
-    $('#settings-weekly')?.addEventListener('click', () => weeklySettings(onChange));
-    let voiceMode = s.voiceMode === 'cloud' ? 'cloud' : 'system';
-    let selectedTextProviderId = textProvider.id;
-    let savedLlmApiKey = s.apiKey;
-    const updateTextProviderFields = async () => {
-      const custom = $('#s-custom').checked;
-      const provider = getTextProviderProfile(selectedTextProviderId, region);
-      $('#s-provider').disabled = custom;
-      savedLlmApiKey = custom
-        ? await S.savedCustomProviderApiKey(region)
-        : await S.savedTextProviderApiKey(provider.id, region);
-      $('#s-key').value = '';
-      $('#s-key').placeholder = savedLlmApiKey
-        ? '已安全保存；留空表示不修改'
-        : custom
-          ? '输入自定义服务 API Key'
-          : provider.keyPlaceholder;
-      $('#s-key-label').textContent = `${custom ? '自定义服务' : provider.label} API Key`;
-      $('#s-key-help').textContent = custom
-        ? '使用自定义接入点对应的 API Key。'
-        : provider.keyHelp;
-    };
-    $$('#s-region [data-region]').forEach(button => button.addEventListener('click', async () => {
-      if (button.dataset.region === S.state.settings.serviceRegion) return;
-      await S.setServiceRegion(button.dataset.region);
-      settingsSheet(onChange);
-      onChange?.();
-    }));
-    $('#s-provider').addEventListener('change', async (event) => {
-      selectedTextProviderId = normalizeTextProviderId(event.target.value, region);
-      await updateTextProviderFields();
-    });
-    $('#s-custom').addEventListener('change', updateTextProviderFields);
-    $('#s-proto').addEventListener('change', () => {
-      $('#s-gemini-help').hidden = $('#s-proto').value !== 'gemini';
-    });
-    $$('#s-voice-mode [data-mode]').forEach(button => button.addEventListener('click', () => {
-      voiceMode = button.dataset.mode;
-      $$('#s-voice-mode [data-mode]').forEach(item => item.classList.toggle(
-        'on',
-        item.dataset.mode === voiceMode,
-      ));
-      $('#s-cloud-fields').hidden = voiceMode !== 'cloud';
-    }));
-    const readConfig = () => {
-      const custom = $('#s-custom').checked;
-      const provider = getTextProviderProfile(selectedTextProviderId, region);
-      return {
-        providerMode: custom ? 'custom' : 'profile',
-        serviceRegion: region,
-        textProviderId: provider.id,
-        baseUrl: custom ? $('#s-url').value.trim() : provider.baseUrl,
-        apiKey: $('#s-key').value.trim() || savedLlmApiKey,
-        model: custom ? $('#s-mdl').value.trim() : provider.defaultModel,
-        protocol: custom ? $('#s-proto').value : provider.protocol,
-      };
-    };
-    const readSpeechConfig = () => ({
-      serviceRegion: region,
-      voiceMode,
-      apiKey: $('#s-speech-key').value.trim() || s.speechApiKey,
-      ttsVoice: s.ttsVoice || speechProfile.speech.defaultVoice,
-    });
+    $('#settings-services').addEventListener('click', () => serviceSetup(onChange, { back: () => settingsSheet(onChange) }));
     const persistForm = async () => {
       const wasEnabled = !!S.state.settings.notificationsEnabled;
       Object.assign(S.state.settings, {
@@ -1544,64 +1396,14 @@ export function settingsSheet(onChange) {
       } else if (!S.state.settings.notificationsEnabled) {
         S.state.settings.notificationsEnabledAt = 0;
       }
-      await S.setProviderConfig(readConfig());
-      await S.setSpeechConfig(readSpeechConfig());
+      await S.save();
       await rescheduleNotifications();
       onChange?.();
     };
     $('#s-save').addEventListener('click', async () => {
       await persistForm();
       closeSheet();
-      toast(S.isLive() ? '配置已保存' : '配置不完整，模型功能暂不可用');
-    });
-    $('#s-test').addEventListener('click', async () => {
-      const config = readConfig();
-      if (!config.apiKey) { toast('请填写模型 API Key'); return; }
-      if (config.providerMode === 'custom' && (!config.baseUrl || !config.model)) {
-        toast('自定义接入点和模型标识都要填');
-        return;
-      }
-      const button = $('#s-test');
-      const result = $('#s-test-result');
-      button.disabled = true;
-      button.textContent = '测试中…';
-      try {
-        const probe = await L.testProvider(config);
-        S.state.settings.supportsJsonMode = probe.supportsJsonMode;
-        await persistForm();
-        result.textContent = `连接成功 · ${probe.latencyMs} ms · ${probe.supportsJsonMode ? '支持结构化输出' : '已启用 JSON 容错解析'}`;
-        result.style.color = 'var(--acc)';
-        toast('模型接入已验证');
-      } catch (e) {
-        result.textContent = L.userMessage(e);
-        result.style.color = 'var(--rose)';
-      } finally {
-        button.disabled = false;
-        button.textContent = '测一下并保存';
-      }
-    });
-    $('#s-test-speech').addEventListener('click', async () => {
-      const config = readSpeechConfig();
-      if (!config.apiKey) {
-        toast('请填写语音 API Key');
-        return;
-      }
-      const button = $('#s-test-speech');
-      const result = $('#s-speech-result');
-      button.disabled = true;
-      button.textContent = '正在生成…';
-      try {
-        await SP.testCloudSpeech(speechProfile, config.apiKey);
-        await S.setSpeechConfig({ ...config, voiceMode: 'cloud' });
-        result.textContent = 'ASR 鉴权与云端朗读连接成功';
-        result.style.color = 'var(--acc)';
-      } catch (error) {
-        result.textContent = error instanceof Error ? error.message : String(error);
-        result.style.color = 'var(--rose)';
-      } finally {
-        button.disabled = false;
-        button.textContent = '试听云端语音';
-      }
+      toast('设置已保存');
     });
     $('#s-exact').addEventListener('click', async () => {
       const permission = await exactAlarmPermission();

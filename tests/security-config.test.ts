@@ -22,13 +22,15 @@ describe('native security configuration', () => {
 
   it('adds visibility controls to every API key input', () => {
     const source = readFileSync('js/views2.js', 'utf8');
+    const guide = readFileSync('js/service-setup.js', 'utf8');
+    const input = readFileSync('js/secret-input.js', 'utf8');
 
-    expect(source).toContain('data-secret-target="${id}"');
+    expect(input).toContain('data-secret-target="${id}"');
     expect(source).toContain("secretInputHTML('ob-key'");
     expect(source).toContain("secretInputHTML('ob-speech-key'");
-    expect(source).toContain("secretInputHTML('s-key'");
-    expect(source).toContain("secretInputHTML('s-speech-key'");
-    expect(source).toContain("input.type = revealed ? 'text' : 'password'");
-    expect(source).toContain("revealed ? '隐藏 API Key' : '显示 API Key'");
+    expect(guide).toContain("secretInputHTML('setup-' + id");
+    for (const field of ['text', 'ark', 'speech']) expect(guide).toContain("keyInput('" + field + "'");
+    expect(input).toContain("input.type = revealed ? 'text' : 'password'");
+    expect(input).toContain("revealed ? '隐藏 API Key' : '显示 API Key'");
   });
 });

@@ -190,6 +190,7 @@ public class CloudSpeechPlugin extends Plugin {
                     : "云端语音识别连接失败";
                 call.reject(
                     message,
+                    code == 0 ? "NETWORK" : "HTTP_" + code,
                     error instanceof Exception ? (Exception) error : new Exception(error)
                 );
             }
@@ -197,7 +198,7 @@ public class CloudSpeechPlugin extends Plugin {
         mainHandler.postDelayed(() -> {
             if (!settled.compareAndSet(false, true)) return;
             probeSocket.cancel();
-            call.reject("云端语音识别连接超时");
+            call.reject("云端语音识别连接超时", "NETWORK");
         }, 10_000);
     }
 

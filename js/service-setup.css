@@ -1,0 +1,20 @@
+.service-setup h4{font-size:14px;margin:0}
+#setup-summary{font-size:13px;color:var(--fg-2);margin:1px 0 16px}
+.setup-context{color:var(--fg-2);border-left:2px solid var(--rose);padding-left:10px;margin:0 0 14px;font-size:13px}
+.setup-context button{margin-top:7px}
+.setup-jump{display:block;margin:0 0 12px;font-size:13px}
+.setup-section{border-top:1px solid var(--line);padding-top:14px;margin-top:14px}
+.setup-section>h4{margin-bottom:12px}
+.setup-section-head,.setup-check-main{display:flex;align-items:center;gap:8px}
+.setup-section-head{justify-content:space-between;margin-bottom:4px}
+.setup-check{border-bottom:1px solid var(--line);padding:9px 0}
+.setup-check-main>div{flex:1;min-width:0}
+.setup-check-main b{font-size:13px;display:block}
+.setup-check-main small{color:var(--fg-2);font-size:11px;display:block;margin-top:2px}
+.setup-tag{font-size:11px;color:var(--fg-2);white-space:nowrap}
+.setup-tag[data-state=pass]{color:var(--acc)}
+.setup-tag[data-state=blocked],.setup-tag[data-state=fail]{color:var(--rose)}
+.setup-check-result{font-size:12px;color:var(--fg-2)}
+.setup-check-result:not(:empty){margin-top:4px}
+.setup-fix{font-size:12px;margin-left:6px}
+.setup-actions{margin-top:16px}

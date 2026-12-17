@@ -260,51 +260,62 @@ export async function cancelCloudRecognition(): Promise<void> {
   await CloudSpeech.cancelRecognition().catch(() => undefined);
 }
 
-export async function synthesizeCloudSpeech(options: {
+interface CloudSynthesisOptions {
   profile: ServiceProfile;
   apiKey: string;
   text: string;
   voice?: string;
   rate?: number;
-}): Promise<void> {
+}
+
+async function requestCloudAudio(options: CloudSynthesisOptions): Promise<string> {
+  const voice = options.voice || options.profile.speech.defaultVoice;
+  const rate = Math.max(0.5, Math.min(2, options.rate || 1));
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+    'X-Api-Key': options.apiKey,
+    'X-Api-Resource-Id': options.profile.speech.ttsResourceId,
+    'X-Api-Request-Id': requestId(),
+  };
+  const response = await CapacitorHttp.request({
+    method: 'POST',
+    url: options.profile.speech.ttsUrl,
+    headers,
+    data: {
+      user: { id: requestId() },
+      req_params: {
+        text: options.text,
+        speaker: voice,
+        audio_params: {
+          format: 'mp3',
+          sample_rate: 24000,
+          speech_rate: Math.round((rate - 1) * 100),
+        },
+        additions: JSON.stringify({ explicit_language: 'en' }),
+      },
+    },
+    responseType: 'text',
+    connectTimeout: 10_000,
+    readTimeout: 30_000,
+  }).catch(() => { throw Object.assign(new Error('云端语音连接失败'), { kind: 'network' }); });
+  if (response.status < 200 || response.status >= 300) {
+    throw Object.assign(new Error(`云端语音连接失败（HTTP ${response.status}）`), { status: response.status });
+  }
+  return bytesToBase64(parseSseAudio(response.data));
+}
+
+export async function probeCloudSynthesis(options: CloudSynthesisOptions): Promise<void> {
+  await requestCloudAudio(options);
+}
+
+export async function synthesizeCloudSpeech(options: CloudSynthesisOptions): Promise<void> {
   const voice = options.voice || options.profile.speech.defaultVoice;
   const rate = Math.max(0.5, Math.min(2, options.rate || 1));
   const path = cacheKey(options.profile, voice, rate, options.text);
   let audio = await readCachedAudio(path);
-
   if (!audio) {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-      'X-Api-Key': options.apiKey,
-      'X-Api-Resource-Id': options.profile.speech.ttsResourceId,
-      'X-Api-Request-Id': requestId(),
-    };
-    const response = await CapacitorHttp.request({
-      method: 'POST',
-      url: options.profile.speech.ttsUrl,
-      headers,
-      data: {
-        user: { id: requestId() },
-        req_params: {
-          text: options.text,
-          speaker: voice,
-          audio_params: {
-            format: 'mp3',
-            sample_rate: 24000,
-            speech_rate: Math.round((rate - 1) * 100),
-          },
-          additions: JSON.stringify({ explicit_language: 'en' }),
-        },
-      },
-      responseType: 'text',
-      connectTimeout: 10_000,
-      readTimeout: 30_000,
-    });
-    if (response.status < 200 || response.status >= 300) {
-      throw new Error(`云端语音连接失败（HTTP ${response.status}）`);
-    }
-    audio = bytesToBase64(parseSseAudio(response.data));
+    audio = await requestCloudAudio(options);
     await writeCachedAudio(path, audio);
   }
 
