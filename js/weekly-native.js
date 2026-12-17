@@ -3,26 +3,35 @@ import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { weeklyConfig } from './weekly-config.js';
 import { alignWeeklyNarration, weeklyHash } from './weekly-source.js';
 import { cleanWeeklyFocus, cleanWeeklyLesson, weeklyFocusInstructions, weeklyLessonInstructions } from './weekly-phrases.js';
+import { weeklyFailure } from './weekly-errors.js';
 
 const voice = registerPlugin('WeeklyVoice');
 const directory = Directory.Data;
 export const weeklyNativeFolder = 'weekly-reading';
 const path = (id, ext) => `${weeklyNativeFolder}/${id}.${ext}`;
 
-async function config() {
+async function config(stage) {
   const value = await weeklyConfig();
-  if (!value.arkApiKey || !value.speechApiKey) throw new Error('请先在精读配置填写方舟和语音 API Key');
+  if (stage !== 'speak' && !value.arkApiKey) throw weeklyFailure(stage, value, { reason: 'missing' });
+  if (['narration', 'speak'].includes(stage) && !value.speechApiKey) {
+    throw weeklyFailure(stage === 'narration' ? 'verify' : 'speak', value, { reason: 'missing' });
+  }
   return value;
 }
 
-async function arkPost(settings, route, data, readTimeout) {
+async function arkPost(settings, stage, route, data, readTimeout) {
   const result = await CapacitorHttp.post({
     url: `${settings.provider.baseUrl}/${route}`, data,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${settings.arkApiKey}` },
     responseType: 'json', disableRedirects: true, connectTimeout: 10_000, readTimeout,
-  }).catch(() => { throw new Error('方舟连接失败，请重试'); });
-  if (result.status < 200 || result.status >= 300) throw new Error(`方舟请求失败（HTTP ${result.status}）`);
+  }).catch(() => { throw weeklyFailure(stage, settings, { reason: 'network' }); });
+  if (result.status < 200 || result.status >= 300) throw weeklyFailure(stage, settings, { status: result.status });
   return result.data;
+}
+
+function voiceFailure(error, stage, settings) {
+  const status = /^HTTP_(\d{3})$/.exec(error?.code)?.[1];
+  return status ? weeklyFailure(stage, settings, { status: Number(status) }) : error;
 }
 
 export async function nativeWeeklyAudioMeta(id) {
@@ -49,7 +58,7 @@ function audioLink(payload) {
       }
     } catch { /* Non-URL content. */ }
   }
-  throw new Error('方舟未返回可下载的旁白');
+  throw Object.assign(new Error('方舟未返回可下载的旁白'), { kind: 'audio-link' });
 }
 
 function pcm16(samples) {
@@ -64,33 +73,60 @@ function pcm16(samples) {
   return btoa(binary);
 }
 
+async function generateNarration(settings, id, text) {
+  const payload = await arkPost(settings, 'narration', 'contents/generations', {
+    model: settings.model,
+    content: [{ type: 'text', text: 'A single American English narrator reads the passage verbatim at a steady audiobook pace. Voice only, with no music, sound effects or added words. Read only this passage:\n\n' + text }],
+    output_format: 'wav', audio_config: { sample_rate: 44100 },
+  }, 150_000);
+  const url = audioLink(payload);
+  return voice.downloadNarration({ id, url }).catch(error => {
+    const kind = error?.message?.includes('下载失败') ? 'audio-download' : 'audio-file';
+    throw Object.assign(new Error('旁白下载或文件校验失败，请重试。'), { kind });
+  });
+}
+
+async function readNarrationWave(audioUrl) {
+  const response = await fetch(audioUrl);
+  if (!response.ok) throw new Error('无法打开本机旁白文件');
+  const wave = await new OfflineAudioContext(1, 1, 16_000).decodeAudioData(await response.arrayBuffer());
+  if (wave.duration < 0.1 || wave.duration > 59) throw new Error('这一段超出旁白复核长度，请拆短');
+  return wave;
+}
+
+export async function probeWeeklyNarration(settings) {
+  const id = await weeklyHash(crypto.randomUUID());
+  try {
+    const { uri } = await generateNarration(settings, id, 'This is a short reading test.');
+    await readNarrationWave(Capacitor.convertFileSrc(uri)).catch(() => {
+      throw Object.assign(new Error('设备未能读取旁白音频'), { kind: 'audio-decode' });
+    });
+  } finally {
+    await Filesystem.deleteFile({ path: path(id, 'wav'), directory }).catch(() => {});
+  }
+}
+
 export async function nativeWeeklyNarration({ text, sentences }) {
   if (!text || text.length > 1200 || text.split(/\s+/).length > 115) throw new Error('请把段落拆短');
   const id = await weeklyHash(text);
   const cached = await nativeWeeklyAudioMeta(id);
   if (cached) return cached;
-  const settings = await config();
-  const payload = await arkPost(settings, 'contents/generations', {
-    model: settings.model,
-    content: [{ type: 'text', text: 'A single American English narrator reads the passage verbatim at a steady audiobook pace. Voice only, with no music, sound effects or added words. Read only this passage:\n\n' + text }],
-    output_format: 'wav', audio_config: { sample_rate: 44100 },
-  }, 150_000);
-  const { uri } = await voice.downloadNarration({ id, url: audioLink(payload) });
+  const settings = await config('narration');
+  const { uri } = await generateNarration(settings, id, text);
   const audioUrl = Capacitor.convertFileSrc(uri);
   try {
-    const response = await fetch(audioUrl);
-    if (!response.ok) throw new Error('无法打开本机旁白文件');
-    const wave = await new OfflineAudioContext(1, 1, 16_000).decodeAudioData(await response.arrayBuffer());
-    if (wave.duration < 0.1 || wave.duration > 59) throw new Error('这一段超出旁白复核长度，请拆短');
+    const wave = await readNarrationWave(audioUrl);
     const samples = new Float32Array(wave.length);
     for (let channel = 0; channel < wave.numberOfChannels; channel++) {
       const data = wave.getChannelData(channel);
       for (let i = 0; i < data.length; i++) samples[i] += data[i] / wave.numberOfChannels;
     }
-    const result = await voice.verifyNarration({ apiKey: settings.speechApiKey, region: settings.region, pcm: pcm16(samples) });
+    const result = await voice.verifyNarration({ apiKey: settings.speechApiKey, region: settings.region, pcm: pcm16(samples) })
+      .catch(error => { throw voiceFailure(error, 'verify', settings); });
     const cuts = alignWeeklyNarration({ text, sentences, duration: wave.duration, result });
     const meta = { id, duration: wave.duration, cuts };
-    await Filesystem.writeFile({ path: path(id, 'json'), directory, encoding: Encoding.UTF8, data: JSON.stringify(meta), recursive: true });
+    await Filesystem.writeFile({ path: path(id, 'json'), directory, encoding: Encoding.UTF8, data: JSON.stringify(meta), recursive: true })
+      .catch(() => { throw new Error('旁白未能保存到本机。请检查剩余存储空间，再重试。'); });
     return { ...meta, audioUrl };
   } catch (error) {
     await Filesystem.deleteFile({ path: path(id, 'wav'), directory }).catch(() => {});
@@ -98,27 +134,32 @@ export async function nativeWeeklyNarration({ text, sentences }) {
   }
 }
 
-async function tutor(instructions, input) {
-  const settings = await config();
-  const payload = await arkPost(settings, 'responses', {
-    model: settings.textModel, store: false, max_output_tokens: 700, thinking: { type: 'disabled' },
+async function tutor(stage, instructions, input, settings, maxTokens = 700) {
+  settings ??= await config(stage);
+  const payload = await arkPost(settings, stage, 'responses', {
+    model: settings.textModel, store: false, max_output_tokens: maxTokens, thinking: { type: 'disabled' },
     instructions, input,
   }, 25_000);
   const answer = payload?.output?.flatMap(x => x.content ?? []).filter(x => x.type === 'output_text').map(x => x.text).join('');
   try { return JSON.parse((answer || '').trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); }
-  catch { throw new Error('学习内容未生成，可以重试'); }
+  catch { throw weeklyFailure(stage, settings, { reason: 'response' }); }
+}
+
+export async function probeWeeklyText(settings) {
+  const answer = await tutor('focus', 'Return only the JSON object {"ok":true}.', 'Reading test', settings, 128);
+  if (answer?.ok !== true) throw weeklyFailure('focus', settings, { reason: 'response' });
 }
 
 export async function nativeWeeklyFocus({ text }) {
-  return cleanWeeklyFocus(await tutor(weeklyFocusInstructions, text), text);
+  return cleanWeeklyFocus(await tutor('focus', weeklyFocusInstructions, text), text);
 }
 
 export async function nativeWeeklyLesson({ quote, sentence }) {
-  return cleanWeeklyLesson(await tutor(weeklyLessonInstructions, JSON.stringify({ quote, sentence })), quote, sentence);
+  return cleanWeeklyLesson(await tutor('lesson', weeklyLessonInstructions, JSON.stringify({ quote, sentence })), quote, sentence);
 }
 
-export async function nativeWeeklySpeak(text, signal, onAudio) {
-  const settings = await config();
+export async function nativeWeeklySpeak(text, signal, onAudio, settings) {
+  settings ??= await config('speak');
   const id = crypto.randomUUID();
   const listener = await voice.addListener('chunk', event => {
     if (!signal.aborted && event.id === id) onAudio(Uint8Array.from(atob(event.audio), char => char.charCodeAt(0)));
@@ -127,7 +168,8 @@ export async function nativeWeeklySpeak(text, signal, onAudio) {
   try {
     if (signal.aborted) return;
     signal.addEventListener('abort', stop, { once: true });
-    await voice.speak({ id, apiKey: settings.speechApiKey, region: settings.region, text });
+    await voice.speak({ id, apiKey: settings.speechApiKey, region: settings.region, text })
+      .catch(error => { throw voiceFailure(error, 'speak', settings); });
   } finally {
     signal.removeEventListener('abort', stop);
     await listener.remove();

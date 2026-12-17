@@ -1,0 +1,76 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { post, config, speak } = vi.hoisted(() => ({
+  post: vi.fn(), config: vi.fn(), speak: vi.fn(),
+}));
+vi.mock('@capacitor/core', () => ({
+  Capacitor: { convertFileSrc: value => value },
+  CapacitorHttp: { post },
+  registerPlugin: () => ({ speak, addListener: async () => ({ remove: async () => {} }) }),
+}));
+vi.mock('@capacitor/filesystem', () => ({
+  Directory: { Data: 'Data' }, Encoding: { UTF8: 'utf8' },
+  Filesystem: { readFile: async () => { throw new Error('No cached narration'); }, stat: async () => ({}) },
+}));
+vi.mock('../js/weekly-config.js', () => ({ weeklyConfig: config }));
+
+import { nativeWeeklyFocus, nativeWeeklyNarration, nativeWeeklySpeak } from '../js/weekly-native.js';
+
+const text = 'A sentence to check weekly reading errors.';
+const paragraph = { text, sentences: [text] };
+const settings = {
+  region: 'global', provider: { label: 'BytePlus ModelArk', baseUrl: 'https://ark.ap-southeast.bytepluses.com/api/v3' },
+  model: 'test-narration-model', textModel: 'test-tutor-model',
+  arkApiKey: 'test-ark-credential', speechApiKey: 'test-voice-credential',
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  config.mockResolvedValue(settings);
+});
+
+describe('weekly reading configuration recovery', () => {
+  it('identifies the actual narration provider and key field without displaying the upstream body', async () => {
+    post.mockResolvedValue({ status: 401, data: { error: { message: settings.arkApiKey } } });
+    const result = nativeWeeklyNarration(paragraph);
+    await expect(result).rejects.toMatchObject({ status: 401, field: 'ark' });
+    await expect(result).rejects.toThrow('生成旁白失败：BytePlus ModelArk（HTTP 401）。当前方舟 API Key 未通过验证。请换成国际站的有效 Key，再重试。');
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({
+      url: `${settings.provider.baseUrl}/contents/generations`,
+      headers: expect.objectContaining({ Authorization: `Bearer ${settings.arkApiKey}` }),
+      data: expect.objectContaining({ model: settings.model }),
+    }));
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the model field for a missing narration model instead of asking to replace the key', async () => {
+    post.mockResolvedValue({ status: 404 });
+    await expect(nativeWeeklyNarration(paragraph)).rejects.toMatchObject({
+      status: 404, field: 'model', message: expect.stringContaining(settings.model),
+    });
+  });
+
+  it('separates a text network failure from a voice key problem', async () => {
+    config.mockResolvedValue({ ...settings, speechApiKey: '' });
+    post.mockRejectedValue(new Error('Private network details'));
+    await expect(nativeWeeklyFocus(paragraph)).rejects.toMatchObject({
+      field: undefined, message: '提取重点失败：BytePlus ModelArk。未收到服务响应。请检查网络连接，稍后重试。',
+    });
+  });
+
+  it('points TTS authentication to the voice key even without an Ark key', async () => {
+    config.mockResolvedValue({ ...settings, arkApiKey: '' });
+    speak.mockRejectedValue({ code: 'HTTP_401', message: 'TTS 3.0 请求失败' });
+    await expect(nativeWeeklySpeak(text, new AbortController().signal, () => {})).rejects.toMatchObject({
+      status: 401, field: 'speech', message: expect.stringContaining('朗读失败：TTS 3.0（HTTP 401）'),
+    });
+  });
+
+  it('requires the verification key before spending on a new narration', async () => {
+    config.mockResolvedValue({ ...settings, speechApiKey: '' });
+    await expect(nativeWeeklyNarration(paragraph)).rejects.toMatchObject({
+      field: 'speech', message: expect.stringContaining('核对旁白失败：语音转写'),
+    });
+    expect(post).not.toHaveBeenCalled();
+  });
+});

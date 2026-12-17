@@ -84,7 +84,7 @@ public class WeeklyVoicePlugin extends Plugin {
                 public void onResponse(Call requestCall, Response response) {
                     try (Response reply = response) {
                         if (!reply.isSuccessful() || reply.body() == null) {
-                            call.reject("TTS 3.0 请求失败（HTTP " + reply.code() + "）");
+                            call.reject("TTS 3.0 请求失败", "HTTP_" + reply.code());
                             return;
                         }
                         boolean finalEvent = false;
@@ -195,9 +195,13 @@ public class WeeklyVoicePlugin extends Plugin {
                 private JSONObject latest;
 
                 private void fail(WebSocket ws, String reason) {
+                    fail(ws, reason, null);
+                }
+
+                private void fail(WebSocket ws, String reason, String code) {
                     if (!settled.compareAndSet(false, true)) return;
                     ws.cancel();
-                    call.reject(reason);
+                    call.reject(reason, code);
                 }
 
                 @Override
@@ -234,8 +238,8 @@ public class WeeklyVoicePlugin extends Plugin {
 
                 @Override
                 public void onFailure(WebSocket ws, Throwable error, Response response) {
-                    String code = response == null ? "" : "（HTTP " + response.code() + "）";
-                    fail(ws, "语音 Key 无法连接旁白转写复核" + code);
+                    if (response == null) fail(ws, "无法连接语音转写服务。请检查网络，再重试。");
+                    else fail(ws, "无法连接语音转写服务", "HTTP_" + response.code());
                 }
 
                 @Override

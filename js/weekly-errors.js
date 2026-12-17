@@ -1,0 +1,43 @@
+export function weeklyFailure(stage, settings, { status, reason } = {}) {
+  const ark = ['narration', 'focus', 'lesson'].includes(stage);
+  const service = ark ? settings.provider.label : stage === 'verify' ? '语音转写' : 'TTS 3.0';
+  const step = { narration: '生成旁白', focus: '提取重点', lesson: '生成词组练习', verify: '核对旁白', speak: '朗读' }[stage];
+  const keyField = ark ? 'ark' : 'speech';
+  const keyName = ark ? '方舟 API Key' : '语音 API Key';
+  const model = stage === 'narration' ? settings.model : ark ? settings.textModel : '';
+  const region = settings.region === 'cn' ? '中国站' : '国际站';
+  const statusLabel = Number.isInteger(status) ? `（HTTP ${status}）` : '';
+  let message, field;
+
+  if (reason === 'missing') {
+    message = `请填写${region}的${keyName}。`;
+    field = keyField;
+  } else if (status === 401) {
+    message = `当前${keyName} 未通过验证。请换成${region}的有效 Key，再重试。`;
+    field = keyField;
+  } else if (status === 403) {
+    message = model ? `服务拒绝访问 ${model}。请确认已开通模型，且当前 Key 有使用权限。`
+      : `请确认${region}账号已开通${service}，且当前语音 Key 有使用权限。`;
+    field = stage === 'narration' ? 'model' : keyField;
+  } else if (ark && status === 404) {
+    message = `找不到 ${model}，或当前账号无权使用。请核对模型是否在${region}开通。`;
+    field = stage === 'narration' ? 'model' : 'ark';
+  } else if (status === 402) {
+    message = '请到对应服务的控制台检查余额和计费状态。';
+  } else if (status === 429) {
+    message = '请求过于频繁或已达用量限制。请稍后重试；若持续出现，请检查服务配额。';
+  } else if (reason === 'network') {
+    message = '未收到服务响应。请检查网络连接，稍后重试。';
+  } else if (status >= 500) {
+    message = '服务暂时不可用，请稍后重试。';
+  } else if (ark && status === 400 && stage === 'narration') {
+    message = '请求未被接受。请确认填写的是当前地区的 Seed Audio 1.5 模型 ID 或接入点 ID。';
+    field = 'model';
+  } else if (reason === 'response') {
+    message = '服务没有返回可用内容，请重试。';
+  } else {
+    message = '请求未完成，请重试。';
+  }
+
+  return Object.assign(new Error(`${step}失败：${service}${statusLabel}。${message}`), { status, field, stage });
+}
