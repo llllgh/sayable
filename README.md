@@ -9,13 +9,12 @@ Android 包名、数据库名和安全存储前缀保持原值；显示名称统
 
 ## 安装 Android 版
 
-当前公开版本：[Locue Android v0.4.10](https://github.com/llllgh/sayable/releases/tag/v0.4.10)，versionCode 23。
+当前公开版本：[Locue Android v0.4.11](https://github.com/llllgh/sayable/releases/tag/v0.4.11)，versionCode 24。
 
 从「今天 → 继续精读」导入英文或双语文章。可以直接读全文，也可以先看整篇准备的预计总价，再生成旁白并逐句精听。
-可直接[下载已签名 APK](https://github.com/llllgh/sayable/releases/download/v0.4.8/app-release.apk)，签名与上一版一致。
+可直接[下载已签名 APK](https://github.com/llllgh/sayable/releases/download/v0.4.11/app-release.apk)覆盖升级，沿用已保存的凭据和学习记录。
 
-本版新增个人表达问题档案与针对性练习：确认重复反馈后，使用相关表达或词汇完成新场景练习。
-237 项自动化、真实 Gemini 中转模型闭环及隔离浏览器交互已通过；本轮 Android 覆盖升级、语音和软键盘交互仍待设备验收，详情见发布说明。
+本版把文本、语音和精读的配置合到「设置 → 模型与语音配置」。可以逐项测试或全部测试，结果会指出出错的服务和需要检查的字段；测试不会保存配置。
 
 本地已签名的 APK：
 
@@ -32,7 +31,7 @@ adb install -r android/app/build/outputs/apk/release/app-release.apk
 
 首次打开时选择“中国大陆 / 海外”，并分别填写空白的模型 API Key 和语音 API Key。应用会验证文本模型、ASR 鉴权和 TTS，全部成功后才保存凭证并进入主界面。协议、公共 Base URL 和公共模型名由区域 Profile 管理，不会从本机构建环境读取私人接入参数。高级自定义配置默认折叠，其中的用户输入框在首次启动时为空。
 
-应用支持 Chat Completions、Responses API、Anthropic Messages 和 Google Gemini 原生协议。需要使用自定义服务时，可以在设置页展开高级模型配置。
+应用支持 Chat Completions、Responses API、Anthropic Messages 和 Google Gemini 原生协议。需要使用自定义服务时，在「模型与语音配置」把文本服务设为「自定义接入点」，再填写接入点详情。
 
 Google 原生协议从 0.4.7 / versionCode 20 开始提供。海外的 Google Gemini 默认配置已切换至原生接口；高级配置中也可选择：
 
