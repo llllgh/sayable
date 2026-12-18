@@ -1367,6 +1367,7 @@ export function settingsSheet(onChange) {
     <button class="btn btn-pri btn-blk" id="s-save" style="margin-top:12px">保存提醒与调用设置</button>
 
     <div class="sec" style="margin-top:20px"><span class="eyebrow">数据</span><hr/></div>
+    <p class="tiny zh">备份只包含学习数据。导入不会更改本机的服务和提醒设置。</p>
     <div class="row" style="margin-top:10px">
       <button class="btn btn-sm btn-ghost grow" id="s-exp">导出 JSON</button>
       <button class="btn btn-sm btn-ghost grow" id="s-imp">导入</button>
@@ -1431,7 +1432,7 @@ export function settingsSheet(onChange) {
     $('#s-exp').addEventListener('click', async () => {
       try {
         await S.exportToFile();
-        toast('已生成不含 API Key 的备份');
+        toast('已导出学习数据');
       } catch (error) {
         toast('导出失败：' + (error instanceof Error ? error.message : String(error)));
       }

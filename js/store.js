@@ -222,10 +222,8 @@ function persistableState() {
   };
 }
 
-function hydrate(d) {
-  Object.assign(state.profile, d?.profile || {});
-  state.profile.everydayVocabulary = state.profile.everydayVocabulary === true;
-  Object.assign(state.settings, d?.settings || {});
+function hydrateDeviceSettings(settings) {
+  Object.assign(state.settings, settings || {});
   state.settings.serviceRegion = normalizeServiceRegion(state.settings.serviceRegion);
   state.settings.voiceMode = normalizeVoiceMode(state.settings.voiceMode);
   if (state.settings.providerMode !== 'custom') {
@@ -243,6 +241,11 @@ function hydrate(d) {
         || getServiceProfile(state.settings.serviceRegion).speech.defaultVoice,
     });
   }
+}
+
+function hydrateLearningData(d) {
+  Object.assign(state.profile, d?.profile || {});
+  state.profile.everydayVocabulary = state.profile.everydayVocabulary === true;
   state.items = Array.isArray(d?.items)
     ? d.items.map(item => normalizeLearningItem(item))
     : [];
@@ -321,7 +324,8 @@ export async function load() {
 
   if (data) {
     data = migratePersistedState(data);
-    hydrate(data);
+    hydrateDeviceSettings(data.settings);
+    hydrateLearningData(data);
   }
 
   const region = normalizeServiceRegion(state.settings.serviceRegion);
@@ -369,7 +373,8 @@ export const storageBackend = () => persistenceBackend();
 export const storageError = () => lastPersistenceError;
 
 export function exportJSON() {
-  return JSON.stringify({ ...persistableState(), exportedAt: new Date().toISOString() }, null, 2);
+  const { settings, ...learningData } = persistableState();
+  return JSON.stringify({ ...learningData, exportedAt: new Date().toISOString() }, null, 2);
 }
 export async function exportToFile() {
   await exportSnapshot(exportJSON());
@@ -377,13 +382,9 @@ export async function exportToFile() {
 export async function importJSON(txt) {
   const d = JSON.parse(txt);
   if (!d || !Array.isArray(d.items)) throw new Error('格式不对');
-  hydrate(migratePersistedState(d));
-  const region = normalizeServiceRegion(state.settings.serviceRegion);
-  const credentialId = state.settings.providerMode === 'custom'
-    ? `custom-${region}`
-    : normalizeTextProviderId(state.settings.textProviderId, region);
-  state.settings.apiKey = await getTextProviderApiKey(credentialId);
-  state.settings.speechApiKey = await getSpeechApiKey(region);
+  // Restoring learning data must never change where this device sends its keys.
+  delete d.settings;
+  hydrateLearningData(migratePersistedState(d));
   await save();
 }
 
