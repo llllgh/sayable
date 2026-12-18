@@ -12,7 +12,7 @@ export default defineConfig(({ command, mode }) => {
       sourcemap: false,
     },
     server: {
-      host: '0.0.0.0',
+      host: '127.0.0.1',
       fs: {
         deny: [
           '.env', '.env.*', '*.{crt,pem,keystore,jks,p12,pfx}', '**/.git/**',

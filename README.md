@@ -9,10 +9,10 @@ Android 包名、数据库名和安全存储前缀保持原值；显示名称统
 
 ## 安装 Android 版
 
-当前公开版本：[Locue Android v0.4.13](https://github.com/llllgh/sayable/releases/tag/v0.4.13)，versionCode 26。
+当前公开版本：[Locue Android v0.4.14](https://github.com/llllgh/sayable/releases/tag/v0.4.14)，versionCode 27。所有更早的 APK 已撤回，请覆盖升级。
 
 从「今天 → 继续精读」导入英文或双语文章。可以直接读全文，也可以先看整篇准备的预计总价，再生成旁白并逐句精听。
-可直接[下载已签名 APK](https://github.com/llllgh/sayable/releases/download/v0.4.13/app-release.apk)覆盖升级，沿用已保存的凭据和学习记录。
+可直接[下载已签名 APK](https://github.com/llllgh/sayable/releases/download/v0.4.14/app-release.apk)覆盖升级，沿用已保存的凭据和学习记录。
 
 在「设置 → 模型与语音配置 → 每周精读」可分别填写精读辅导和旁白的模型 ID 或接入点 ID。留空会使用输入框显示的模型，账号仍须有调用权限。可以逐项测试；精读辅导会用固定短句试做提取重点，并区分连接失败和返回内容不可用。测试不会保存配置。
 
@@ -82,7 +82,7 @@ LOCUE_PROBLEMS_LIVE=1 LOCUE_PROBLEMS_PROVIDER=relay npx vitest run scripts/probl
 - 模型与语音 API Key：按区域分别写入 Android Keystore，不进入 SQLite、Capacitor 日志、备份或 APK。
 - 模型与云端语音请求：从设备直接发送到当前区域 Profile 的服务。
 - 自动备份：每天一次，应用私有目录保留最近 7 份。
-- 手动备份：设置 → 导出 JSON，不包含 API Key。
+- 手动备份：设置 → 导出 JSON，只包含学习数据。导入旧备份也会保留本机的模型地址、API Key 和提醒设置。
 - 系统云备份：关闭，避免 SQLite 和安全配置进入 Android 云备份。
 
 卸载应用会删除 SQLite 和私有自动备份。需要重装前应先导出 JSON。
@@ -91,7 +91,7 @@ LOCUE_PROBLEMS_LIVE=1 LOCUE_PROBLEMS_PROVIDER=relay npx vitest run scripts/probl
 
 前置条件：
 
-- Node.js 20+
+- Node.js 22.12+
 - JDK 21
 - Android SDK Platform 36
 - Android SDK Build-Tools 35.0.0
