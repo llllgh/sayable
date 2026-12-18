@@ -158,7 +158,7 @@ describe('vocabulary state and persistence', () => {
     const backup = JSON.parse(S.exportJSON());
     expect(backup.vocabularyTasks[0].groupIds).toEqual(task.groupIds);
     expect(backup.items.every((item: any) => item.dueAt === null)).toBe(true);
-    expect(backup.settings.apiKey).toBeUndefined();
+    expect(backup).not.toHaveProperty('settings');
   });
   it('a revised old output answer cannot restore a disabled goal snapshot', () => {
     const item = S.addItem(candidate);

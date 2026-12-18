@@ -12,8 +12,8 @@ vi.mock('../src/platform/secure.ts', () => ({
 }));
 
 import { exportJSON, importJSON, state } from '../js/store.js';
-import { savePersistedState } from '../src/storage/database.ts';
-import * as secure from '../src/platform/secure.ts';
+import { savePersistedState } from '../src/storage/database';
+import * as secure from '../src/platform/secure';
 
 describe('learning backup isolation', () => {
   it('restores a legacy backup without letting it rebind the saved keys to another address', async () => {

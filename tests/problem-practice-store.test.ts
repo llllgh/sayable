@@ -59,7 +59,7 @@ describe('independent problem practice', () => {
     expect(S.state.dailyRecommendations).toBeNull();
     const backup = JSON.parse(S.exportJSON());
     expect(backup.formatVersion).toBe(15);
-    expect(backup.settings.apiKey).toBeUndefined();
+    expect(backup).not.toHaveProperty('settings');
     expect(normalizePracticeSession(backup.practiceSessions.at(-1))?.answerDraft).toBe('Draft from a new scenario.');
     expect(backup.problemDecisions).toHaveLength(2);
     expect(migratePersistedState({ ...backup, formatVersion: 14 })).toMatchObject({ problemPractice: { status: 'ready', sessionId: session.id } });
