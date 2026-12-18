@@ -134,28 +134,43 @@ export async function nativeWeeklyNarration({ text, sentences }) {
   }
 }
 
-async function tutor(stage, instructions, input, settings, maxTokens = 700) {
-  settings ??= await config(stage);
+async function tutor(stage, instructions, input, settings) {
   const payload = await arkPost(settings, stage, 'responses', {
-    model: settings.textModel, store: false, max_output_tokens: maxTokens, thinking: { type: 'disabled' },
+    model: settings.textModel, store: false, max_output_tokens: 700, thinking: { type: 'disabled' },
     instructions, input,
   }, 25_000);
-  const answer = payload?.output?.flatMap(x => x.content ?? []).filter(x => x.type === 'output_text').map(x => x.text).join('');
-  try { return JSON.parse((answer || '').trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); }
+  if (payload?.status === 'incomplete') throw weeklyFailure(stage, settings, { reason: 'incomplete' });
+  if (payload?.status !== 'completed' || !Array.isArray(payload.output)) {
+    throw weeklyFailure(stage, settings, { reason: 'response' });
+  }
+  const answer = payload.output.flatMap(x => Array.isArray(x?.content) ? x.content : [])
+    .filter(x => x?.type === 'output_text' && typeof x.text === 'string').map(x => x.text).join('');
+  let result;
+  try { result = JSON.parse(answer.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); }
   catch { throw weeklyFailure(stage, settings, { reason: 'response' }); }
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    throw weeklyFailure(stage, settings, { reason: 'response' });
+  }
+  return result;
+}
+
+async function weeklyFocus(text, settings) {
+  const answer = await tutor('focus', weeklyFocusInstructions, text, settings);
+  const focus = cleanWeeklyFocus(answer, text);
+  if (!focus.point || !Array.isArray(answer.phrases)) throw weeklyFailure('focus', settings, { reason: 'response' });
+  return focus;
 }
 
 export async function probeWeeklyText(settings) {
-  const answer = await tutor('focus', 'Return only the JSON object {"ok":true}.', 'Reading test', settings, 128);
-  if (answer?.ok !== true) throw weeklyFailure('focus', settings, { reason: 'response' });
+  await weeklyFocus('The team had to make do with a small budget.', settings);
 }
 
 export async function nativeWeeklyFocus({ text }) {
-  return cleanWeeklyFocus(await tutor('focus', weeklyFocusInstructions, text), text);
+  return weeklyFocus(text, await config('focus'));
 }
 
 export async function nativeWeeklyLesson({ quote, sentence }) {
-  return cleanWeeklyLesson(await tutor('lesson', weeklyLessonInstructions, JSON.stringify({ quote, sentence })), quote, sentence);
+  return cleanWeeklyLesson(await tutor('lesson', weeklyLessonInstructions, JSON.stringify({ quote, sentence }), await config('lesson')), quote, sentence);
 }
 
 export async function nativeWeeklySpeak(text, signal, onAudio, settings) {

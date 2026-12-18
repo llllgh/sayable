@@ -37,10 +37,12 @@ export function weeklyFailure(stage, settings, { status, reason } = {}) {
       : '请求未被接受。请确认精读辅导模型是当前地区支持 Responses API 的方舟文本模型或接入点。';
     field = modelField;
   } else if (reason === 'response') {
-    message = '服务没有返回可用内容，请重试。';
+    message = '服务已响应，但返回的内容无法使用，请重试。';
+  } else if (reason === 'incomplete') {
+    message = '服务已响应，但内容未生成完，请重试。';
   } else {
     message = '请求未完成，请重试。';
   }
 
-  return Object.assign(new Error(`${step}失败：${service}${statusLabel}。${message}`), { status, field, stage });
+  return Object.assign(new Error(`${step}失败：${service}${statusLabel}。${message}`), { status, field, stage, kind: reason });
 }

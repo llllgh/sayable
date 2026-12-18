@@ -38,6 +38,14 @@ describe('service diagnostics', () => {
     expect(validateServiceDraft(config, 'narration')).toBeNull();
   });
 
+  it('separates tutor connectivity from a completed request with unusable or incomplete content', () => {
+    expect(serviceFailure('weekly-text', { kind: 'network' }, draft).message).toContain('连接失败');
+    expect(serviceFailure('weekly-text', { kind: 'response' }, draft)).toMatchObject({
+      message: expect.stringContaining('已连上方舟'), field: undefined,
+    });
+    expect(serviceFailure('weekly-text', { kind: 'incomplete' }, draft).message).toContain('没有生成完整');
+  });
+
   it('blocks an invalid custom endpoint before it can receive the key', () => {
     const text = { ...draft.text, providerMode: 'custom', baseUrl: 'https://user:pw@host.test/v1', model: 'endpoint' };
     expect(validateServiceDraft({ ...draft, text }, 'text').field).toBe('url');

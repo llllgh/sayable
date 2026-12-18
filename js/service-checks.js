@@ -30,6 +30,12 @@ export function serviceFailure(id, error, target) {
   if (error?.kind === 'network' || error?.code === 'NETWORK') {
     return withStatus('连接失败或服务响应超时。请检查当前网络能否访问此服务，再重试。');
   }
+  if (id === 'weekly-text' && error?.kind === 'incomplete') {
+    return withStatus('已连上方舟，但模型没有生成完整的精读结果。请重试。');
+  }
+  if (id === 'weekly-text' && error?.kind === 'response') {
+    return withStatus('已连上方舟，但模型返回的内容无法用于精读。请重试；若持续出现，请换用其他方舟文本模型。');
+  }
   if (error?.kind === 'audio-link') {
     return withStatus('方舟已响应，但没有返回可用的旁白链接。请确认接入点支持 Seed Audio 音频生成。', 'model');
   }

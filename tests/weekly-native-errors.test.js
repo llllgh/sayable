@@ -24,6 +24,11 @@ const settings = {
   arkApiKey: 'test-ark-credential', speechApiKey: 'test-voice-credential',
 };
 
+const response = (outputText, status = 'completed') => ({
+  status: 200,
+  data: { status, output: [{ content: [{ type: 'output_text', text: outputText }] }] },
+});
+
 beforeEach(() => {
   vi.resetAllMocks();
   config.mockResolvedValue(settings);
@@ -54,7 +59,7 @@ describe('weekly reading configuration recovery', () => {
     config.mockResolvedValue({ ...settings, speechApiKey: '' });
     post.mockRejectedValue(new Error('Private network details'));
     await expect(nativeWeeklyFocus(paragraph)).rejects.toMatchObject({
-      field: undefined, message: '提取重点失败：BytePlus ModelArk。未收到服务响应。请检查网络连接，稍后重试。',
+      kind: 'network', field: undefined, message: '提取重点失败：BytePlus ModelArk。未收到服务响应。请检查网络连接，稍后重试。',
     });
   });
 
@@ -68,6 +73,22 @@ describe('weekly reading configuration recovery', () => {
       [settings.provider.baseUrl + '/responses', settings.textModel],
       [settings.provider.baseUrl + '/responses', 'unsaved-tutor'],
     ]);
+  });
+
+  it('tests with a real reading task and accepts a summary with no phrases', async () => {
+    post.mockImplementation(async ({ data }) => data.input.includes('make do')
+      ? response('{"point":"团队得靠少量预算完成工作。","phrases":[]}')
+      : response('{"ok":#true}'));
+    await expect(probeWeeklyText(settings)).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['malformed JSON', response('{"ok":#true}'), 'response'],
+    ['an unrelated JSON object', response('{"ok":true}'), 'response'],
+    ['an incomplete response', response('{"point":"大意","phrases":[]}', 'incomplete'), 'incomplete'],
+  ])('reports %s as a content problem after HTTP 200', async (_name, result, kind) => {
+    post.mockResolvedValue(result);
+    await expect(probeWeeklyText(settings)).rejects.toMatchObject({ kind, field: undefined });
   });
 
   it('points TTS authentication to the voice key even without an Ark key', async () => {

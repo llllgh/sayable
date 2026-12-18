@@ -25,7 +25,7 @@ const checks = [
   ['text', '文本模型', '分析、精简、判卷'],
   ['asr', '语音识别', '检查转写连接，不使用麦克风'],
   ['tts', '练习朗读', '用当前音色生成一句测试语音'],
-  ['weekly-text', '精读辅导', '检查提取重点和词组练习所用接口'],
+  ['weekly-text', '精读辅导', '用固定短句试做提取重点'],
   ['weekly-tts', '精读即时朗读', '检查 TTS 3.0 是否返回音频'],
   ['narration', '精读旁白', '生成并读取短旁白，可能需要一两分钟'],
 ];
@@ -316,7 +316,7 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
                 break;
               case 'weekly-text':
                 await probeWeeklyText(d.weekly);
-                detail = '精读辅导模型已返回测试结果。';
+                detail = '已成功提取测试短句的重点。';
                 break;
               case 'weekly-tts': {
                 let bytes = 0;
