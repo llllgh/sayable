@@ -1,7 +1,7 @@
 # Locue · 产品需求与实施路线
 
 > 版本：v2.4 · 更新：2026-10-22
-> 当前公开版本：[Android 预览版 0.4.12](https://github.com/llllgh/sayable/releases/tag/v0.4.12) / versionCode 25，支持分别配置和测试精读辅导与旁白接入点。Android 优先，Web 共享产品逻辑。
+> 当前公开版本：[Android 预览版 0.4.13](https://github.com/llllgh/sayable/releases/tag/v0.4.13) / versionCode 26，精读辅导测试使用实际的「提取重点」请求，并区分连接失败和内容不可用。Android 优先，Web 共享产品逻辑。
 > 本文是产品需求、完成状态、验收要求和实施顺序的唯一维护入口。新设计直接补入相应章节，已完成项保留并更新状态。
 > **当前位置：阶段 A—D.6 已完成；P0 词汇学习闭环（F36—F38）的代码、自动化和真实 Gemini 词汇服务回归已通过；0.4.8 代码与同签名 APK 发布至 GitHub。F19 已实现，自动化、真实中转模型闭环及隔离浏览器交互通过，Android 验收待验证；VOC-M4 的完整浏览器/Android 设备验收仍待验证。**
 

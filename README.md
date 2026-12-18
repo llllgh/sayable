@@ -9,12 +9,12 @@ Android 包名、数据库名和安全存储前缀保持原值；显示名称统
 
 ## 安装 Android 版
 
-当前公开版本：[Locue Android v0.4.12](https://github.com/llllgh/sayable/releases/tag/v0.4.12)，versionCode 25。
+当前公开版本：[Locue Android v0.4.13](https://github.com/llllgh/sayable/releases/tag/v0.4.13)，versionCode 26。
 
 从「今天 → 继续精读」导入英文或双语文章。可以直接读全文，也可以先看整篇准备的预计总价，再生成旁白并逐句精听。
-可直接[下载已签名 APK](https://github.com/llllgh/sayable/releases/download/v0.4.12/app-release.apk)覆盖升级，沿用已保存的凭据和学习记录。
+可直接[下载已签名 APK](https://github.com/llllgh/sayable/releases/download/v0.4.13/app-release.apk)覆盖升级，沿用已保存的凭据和学习记录。
 
-在「设置 → 模型与语音配置 → 每周精读」可分别填写精读辅导和旁白的模型 ID 或接入点 ID。留空会使用输入框显示的模型，账号仍须有调用权限。可以逐项测试，失败时会提示需要检查的字段；测试不会保存配置。
+在「设置 → 模型与语音配置 → 每周精读」可分别填写精读辅导和旁白的模型 ID 或接入点 ID。留空会使用输入框显示的模型，账号仍须有调用权限。可以逐项测试；精读辅导会用固定短句试做提取重点，并区分连接失败和返回内容不可用。测试不会保存配置。
 
 本地已签名的 APK：
 
