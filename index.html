@@ -4,9 +4,9 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Locue</title>
-<meta name="description" content="把听懂的英文表达，变成能说出口的个人表达库。" />
+<meta name="description" content="逐段精听和阅读自己的英文文章。" />
 <meta name="theme-color" content="#F6F8F5" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' capacitor:; connect-src 'self' https: http: ws: wss:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:;" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' capacitor:; connect-src 'self' https: http: ws: wss:; media-src 'self' blob: capacitor:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:;" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -18,7 +18,7 @@
 </head>
 <body>
   <header id="topbar">
-    <a class="tb-title" href="#home" aria-label="Locue · 今天">
+    <a class="tb-title" href="#home" aria-label="Locue · 精读书架">
       <svg class="brand-mark" viewBox="92 124 328 294" aria-hidden="true">
         <defs><path id="locue-phrase" d="M47 0H81C111 0 128 17 128 47V101C128 143 105 174 70 194C61 199 53 189 59 181C72 163 79 145 80 128H47C17 128 0 111 0 81V47C0 17 17 0 47 0Z"/></defs>
         <use href="#locue-phrase" transform="translate(108 208)"/>
@@ -26,18 +26,19 @@
       </svg>
       <strong>Locue</strong>
     </a>
-    <button id="mode-chip" type="button" hidden aria-label="打开模型与语音配置">连接模型</button>
-    <button class="tb-right" id="btn-settings" aria-label="设置">
-      <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></svg>
-    </button>
+    <a id="shelf-back" hidden href="#home" aria-label="返回书架"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>书架</a>
+    <span class="reading-nav-title">精读</span>
+    <button id="reader-options" popovertarget="reader-menu" aria-label="文章选项" hidden>···</button>
+    <div id="account-nav" hidden>
+      <a href="#me" aria-label="返回我的"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 4-8 8 8 8"/></svg></a>
+      <h1></h1>
+    </div>
   </header>
 
   <main id="app" role="main"></main>
-
-  <nav id="tabbar" aria-label="主要导航">
-    <button data-route="home" class="tab tab-destination"><svg viewBox="0 0 24 24" class="ic"><path d="M4 11.5 12 4.5l8 7"/><path d="M6 10.6V20h12v-9.4"/></svg><em>今天</em></button>
-    <button id="global-capture" class="tab tab-capture" type="button"><svg viewBox="0 0 24 24" class="ic"><path d="M12 5v14M5 12h14"/></svg><em>记一句</em></button>
-    <button data-route="library" class="tab tab-destination"><svg viewBox="0 0 24 24" class="ic"><path d="M5 5.5h6v13H5zM13 5.5h6v13h-6z"/></svg><em>表达库</em></button>
+  <nav id="tabbar" class="reading-tabs" aria-label="主导航">
+    <a class="tab" href="#home" data-tab="home"><svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><path d="M12 5.5C9 3.5 5.5 3.5 2.5 4.5v14c3-1 6.5-1 9.5 1 3-2 6.5-2 9.5-1v-14c-3-1-6.5-1-9.5 1Zm0 0v14"/></svg><em>精读</em></a>
+    <a class="tab" href="#me" data-tab="me"><svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M3.5 21v-2a8.5 6 0 0 1 17 0v2z"/></svg><em>我的</em></a>
   </nav>
 
   <div id="sheet" class="sheet" aria-hidden="true" inert>

@@ -359,7 +359,7 @@ describe('daily recommendations', () => {
     const view = readFileSync('js/recommendations.js', 'utf8');
     const store = readFileSync('js/store.js', 'utf8');
 
-    expect(main).toContain('recommend: viewRecommendations');
+    expect(main).not.toContain('recommend: viewRecommendations');
     expect(home).toContain('data-today-mode="recommendation"');
     expect(view).toContain("card.addEventListener('pointerup'");
     expect(view).toContain("recommendation.sourceCandidateId ? 'source' : 'recommendation'");

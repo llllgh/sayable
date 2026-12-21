@@ -4,6 +4,6 @@
     <string name="title_activity_main">Locue</string>
     <string name="package_name">com.jerryl20.sayable</string>
     <string name="custom_url_scheme">com.jerryl20.sayable</string>
-    <string name="shortcut_capture_short">快速记录</string>
-    <string name="shortcut_capture_long">存入 Locue</string>
+    <string name="shortcut_capture_short">导入文章</string>
+    <string name="shortcut_capture_long">导入 Locue 书架</string>
 </resources>

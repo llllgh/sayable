@@ -1,31 +1,12 @@
 /* main.js — 路由与启动 */
 import * as S from './store.js';
 import { $, $$, closeSheet, toast } from './ui.js';
-import { serviceSetup } from './service-setup.js';
-import {
-  bindRouter,
-  openQuickCapture,
-  viewCapture,
-  viewDrillItem,
-  viewHome,
-} from './views.js';
-import {
-  onboardingSheet,
-  saveLibraryPosition,
-  settingsSheet,
-  viewCompress,
-  viewLibrary,
-  viewPreflight,
-  viewSourceImport,
-} from './views2.js';
-import { viewRecommendations } from './recommendations.js';
-import { viewRoleplay } from './roleplay.js';
-import { viewVocabulary } from './vocabulary.js';
-import { viewProblems, viewProblemPractice } from './problems.js';
-import { weeklyReadingEnabled } from './weekly-config.js';
-import { initNetwork } from '../src/platform/network.ts';
-import { initializePlatform } from '../src/platform/lifecycle.ts';
-import { processOutbox } from '../src/outbox.ts';
+import { accountView, profileView, usageView } from './reading-account.js';
+import { migrateReading, articleById, editArticle, listArticles } from './reading-library.js';
+import { bookshelf, importArticle } from './bookshelf.js';
+import { storageView } from './reading-storage-view.js';
+import { leaveWeeklyReading, viewWeeklyReading } from './weekly-reading.js';
+import { initializeReadingPlatform } from './reading-platform.js';
 import { Capacitor } from '@capacitor/core';
 
 async function start() {
@@ -41,129 +22,59 @@ async function start() {
     throw error;
   }
 
-const weeklyReading = weeklyReadingEnabled ? await import('./weekly-reading.js') : null;
-const ROUTES = {
-  home: viewHome, capture: viewCapture, compress: viewCompress,
-  preflight: viewPreflight, library: viewLibrary,
-  source: viewSourceImport,
-  vocabulary: viewVocabulary,
-  problems: viewProblems,
-  'problem-practice': viewProblemPractice,
-  recommend: viewRecommendations,
-  ...(weeklyReading ? { weekly: weeklyReading.viewWeeklyReading } : {}),
-};
-
-function go(route, arg) {
-  weeklyReading?.leaveWeeklyReading();
+try { await migrateReading(); } catch (e) { app.textContent = "旧文章未能迁移，请释放本机空间后重试。"; throw e; }
+let revision = 0;
+async function renderRoute() {
+  const ticket = ++revision, active = () => ticket === revision;
+  leaveWeeklyReading();
   closeSheet();
-  saveLibraryPosition();
-  if (route === 'roleplay' && arg) {
-    openRoleplay(arg);
-    return;
+  const route = location.hash.slice(1) || 'home';
+  const tab = ['me','profile','usage','storage'].includes(route) ? 'me' : 'home';
+  for (const link of $$('#tabbar a')) {
+    const on = link.dataset.tab === tab;
+    link.classList.toggle('on',on);
+    if (on) link.setAttribute('aria-current','page'); else link.removeAttribute('aria-current');
   }
-  const r = ROUTES[route] ? route : 'home';
-  app.dataset.route = r;
-  if (location.hash.slice(1) !== r) history.replaceState(null, '', '#' + r);
-  const activeTab = ['home', 'recommend', 'weekly'].includes(r) ? 'home' : 'library';
-  $$('#tabbar .tab').forEach(t => {
-    const active = t.classList.contains('tab-destination')
-      && t.dataset.route === activeTab;
-    t.classList.toggle('on', active);
-    if (active) t.setAttribute('aria-current', 'page');
-    else t.removeAttribute('aria-current');
-  });
-  window.scrollTo({ top: 0, behavior: 'instant' });
-  ROUTES[r](app, arg);
-  refreshChip();
+  app.dataset.route = route;
+  const sectionTitle = new Map([['profile','个人资料'],['usage','调用用量'],['storage','存储空间']]).get(route);
+  $('#account-nav').hidden = !sectionTitle;
+  $('#account-nav h1').textContent = sectionTitle || '';
+  $('#topbar .tb-title').hidden = Boolean(sectionTitle);
+  $('#shelf-back').hidden = !route.startsWith('read/');
+  window.scrollTo(0, 0);
+  if (route === 'import') return importArticle(app, active);
+  if (route === 'storage') return storageView(app, active);
+  if (route === 'me') return accountView(app);
+  if (route === 'profile') return profileView(app);
+  if (route === 'usage') return usageView(app);
+  if (route === 'home' || route === 'archive') return bookshelf(app, active, route === 'archive');
+  if (route === 'weekly') {
+    const current = (await listArticles()).find(a => !a.archived);
+    if (!active()) return;
+    history.replaceState(null, '', current ? '#read/' + current.id : '#home');
+    return renderRoute();
+  }
+  if (route.startsWith('read/')) {
+    const article = await articleById(route.slice(5));
+    if (!active()) return;
+    if (article && !article.archived) {
+      await editArticle(article.id, {opened: Date.now()});
+      if (!active()) return;
+      app.dataset.route = 'weekly';
+      return viewWeeklyReading(app, article);
+    }
+  }
+  history.replaceState(null, '', '#home');
+  return renderRoute();
 }
-bindRouter(go);
-
-function openDrill(itemId, answer = '') {
-  weeklyReading?.leaveWeeklyReading();
-  closeSheet();
-  app.dataset.route = 'drill';
-  history.replaceState(null, '', '#drill/' + encodeURIComponent(itemId));
-  $$('#tabbar .tab').forEach(t => {
-    const active = t.dataset.route === 'home';
-    t.classList.toggle('on', active);
-    if (active) t.setAttribute('aria-current', 'page');
-    else t.removeAttribute('aria-current');
-  });
-  window.scrollTo({ top: 0, behavior: 'instant' });
-  viewDrillItem(app, itemId, answer);
+function showRoute() {
+  renderRoute().catch(error => { app.textContent = '无法打开本机书架：' + error.message; });
 }
-
-function openRoleplay(itemId) {
-  weeklyReading?.leaveWeeklyReading();
-  closeSheet();
-  app.dataset.route = 'roleplay';
-  history.replaceState(null, '', '#roleplay/' + encodeURIComponent(itemId));
-  $$('#tabbar .tab').forEach(t => {
-    const active = t.dataset.route === 'library';
-    t.classList.toggle('on', active);
-    if (active) t.setAttribute('aria-current', 'page');
-    else t.removeAttribute('aria-current');
-  });
-  window.scrollTo({ top: 0, behavior: 'instant' });
-  viewRoleplay(app, itemId);
-}
-
-function refreshChip() {
-  const c = $('#mode-chip');
-  const live = S.isLive();
-  c.hidden = live;
-}
-
-$$('#tabbar .tab-destination').forEach(t => t.addEventListener('click', () => go(t.dataset.route)));
-$('#global-capture').addEventListener('click', () => {
-  openQuickCapture();
-});
-function refreshSettings() {
-  refreshChip();
-  if (app.dataset.route === 'weekly') void weeklyReading?.viewWeeklyReading(app);
-}
-$('#btn-settings').addEventListener('click', () => settingsSheet(refreshSettings));
-$('#mode-chip').addEventListener('click', () => serviceSetup(refreshSettings));
-$$('#sheet [data-close]').forEach(el => el.addEventListener('click', closeSheet));
+$$('#sheet [data-close]').forEach(el => el.onclick = () => closeSheet());
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
-window.addEventListener('hashchange', () => {
-  const hash = location.hash.slice(1);
-  if (hash.startsWith('drill/')) {
-    openDrill(decodeURIComponent(hash.slice('drill/'.length)));
-  } else if (hash.startsWith('roleplay/')) {
-    openRoleplay(decodeURIComponent(hash.slice('roleplay/'.length)));
-  } else {
-    go(hash);
-  }
-});
-
-const initialHash = location.hash.slice(1);
-if (initialHash.startsWith('drill/')) {
-  openDrill(decodeURIComponent(initialHash.slice('drill/'.length)));
-} else if (initialHash.startsWith('roleplay/')) {
-  openRoleplay(decodeURIComponent(initialHash.slice('roleplay/'.length)));
-} else {
-  go(initialHash || 'home');
-}
-
-if (!S.state.settings.onboarded && !(weeklyReadingEnabled && initialHash === 'weekly')) {
-  onboardingSheet(refreshChip);
-}
-
-await initNetwork(() => processOutbox().then(count => {
-  if (count) {
-    toast(`已整理 ${count} 条记录，待查看`);
-    if (location.hash === '#home') viewHome(app);
-    if (location.hash === '#library') viewLibrary(app);
-  }
-}));
-await initializePlatform({
-  go,
-  openCapture: () => openQuickCapture(),
-  openDrill,
-  closeOverlay: closeSheet,
-});
-
+window.addEventListener('hashchange', showRoute);
+showRoute();
+await initializeReadingPlatform();
 if (!import.meta.env.DEV && !Capacitor.isNativePlatform() && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }

@@ -233,7 +233,7 @@ describe('Level 4 roleplay', () => {
     const store = readFileSync('js/store.js', 'utf8');
     const llm = readFileSync('js/llm.js', 'utf8');
 
-    expect(main).toContain("hash.startsWith('roleplay/')");
+    expect(main).not.toContain("hash.startsWith('roleplay/')");
     expect(view).toContain("S.addRoleplayTurn(session.id, 'user'");
     expect(view).toContain('await S.flush()');
     expect(view).toContain('session.turns.filter');

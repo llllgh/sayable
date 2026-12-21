@@ -1,7 +1,7 @@
 {
   "name": "Locue",
   "short_name": "Locue",
-  "description": "把听懂的英文表达，变成能说出口的个人表达库。",
+  "description": "逐段精听和阅读自己的英文文章。",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
