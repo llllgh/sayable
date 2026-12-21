@@ -10,7 +10,7 @@ export function offlinePanel({app,episode,pos,focus,save,inspect,generate,analys
   const failures=pos.offlineFailures ??= {};
   const textErrors=pos.studyFailures ??= {};
   const types=pos.prepareTypes ??= {audio:true,text:true};types.clips??=native;
-  let clipFiles=new Map(), choicesOpen=false;
+  let clipFiles=new Map(), choicesOpen=true;
   let rows=[], config={}, phase='scan', paused=false, visible=false, notice='', scanned=false, wake;
   const busy=()=>phase==='running';
   const active=()=>visible && alive();
@@ -48,7 +48,7 @@ export function offlinePanel({app,episode,pos,focus,save,inspect,generate,analys
       ${failures[r.id] && r.status!=='ready'?'<p class="weekly-note">'+esc(failures[r.id])+'</p>':''}
       ${textErrors[r.id] && !r.textReady?'<p class="weekly-note">'+esc(textErrors[r.id])+'</p>':''}
       ${r.status==='mismatch'&&!busy()?'<button class="btn-text" data-regenerate="'+r.index+'">重新生成旁白 · 计费</button>':''}
-      ${(r.analysis||r.status==='ready') && !busy()?'<button class="btn-text" data-listen="'+r.index+'">进入这段</button>':''}</div>`;
+      ${!busy()?'<button class="btn-text" data-listen="'+r.index+'">'+(r.status==='ready'?'精听这段':'进入这段')+'</button>':''}</div>`;
   }
   function updateChoice(){
     const work=studyWork(rows,selected,types),jobs=work.filter(t=>t.audio).map(t=>t.row);
@@ -82,7 +82,7 @@ export function offlinePanel({app,episode,pos,focus,save,inspect,generate,analys
       <button class="btn btn-pri" id="offline-start">准备所选段落</button>
       ${busy()?'<button class="btn btn-ghost" id="offline-pause">暂停</button>':''}
       </div><p class="weekly-note">准备时请保持页面打开。离开或断网后可继续，已就绪的录音会跳过。</p>
-      <details id="offline-custom" ${choicesOpen?'open':''}><summary>自选段落与查看详情</summary><div class="offline-tools"><button class="btn-text" data-select="all">全选</button><button class="btn-text" data-select="none">清空</button></div>${rows.map(rowText).join('')}</details>`}</section>`;
+      <details id="offline-custom" ${choicesOpen?'open':''}><summary>自选段落与查看详情</summary><div class="offline-tools"><button class="btn-text" data-select="all">全选</button><button class="btn-text" data-select="none">清空</button></div>${rows.map((r,i)=>(r.p.section&&r.p.section!==rows[i-1]?.p.section?'<h3>'+esc(r.p.section)+'</h3>':'')+rowText(r)).join('')}</details>`}</section>`;
     $('#offline-back',app).onclick=exit;
     if(!scanned){$('#offline-recheck',app).onclick=open;return;}
     $('#offline-custom',app).ontoggle=e=>{if(e.target.isConnected)choicesOpen=e.target.open;};
@@ -92,7 +92,7 @@ export function offlinePanel({app,episode,pos,focus,save,inspect,generate,analys
         remember();draw();};
     }
     for(const el of app.querySelectorAll('[data-regenerate]'))el.onclick=async()=>{const r=rows[+el.dataset.regenerate];if(!window.confirm('为'+listId(r.index)+'重新付费生成旁白？'))return;phase='running';draw();try{await generate(r.p,r.id,true);delete failures[r.id]}catch(e){failures[r.id]=e.message}finally{phase='idle';await open()}};
-    for(const el of app.querySelectorAll('[data-listen]')) el.onclick=()=>{visible=false;jump(Number(el.dataset.listen));};
+    for(const el of app.querySelectorAll('[data-listen]')) el.onclick=()=>{visible=false;jump(Number(el.dataset.listen),rows[Number(el.dataset.listen)].status==='ready');};
     for(const el of app.querySelectorAll('[data-pick]')) el.onchange=()=>{const i=Number(el.dataset.pick);
       if(el.checked)selected.add(i);else selected.delete(i);remember();updateChoice();};
     for(const el of app.querySelectorAll('[data-type]')){el.disabled=busy();el.onchange=()=>{types[el.dataset.type]=el.checked;save();updateChoice();};}
@@ -119,6 +119,7 @@ export function offlinePanel({app,episode,pos,focus,save,inspect,generate,analys
           }
           if(!task.audio)continue;
           if(navigator.onLine===false){notice='尚无本段旁白，请联网后继续。';stopped=true;break;}
+          delete failures[r.id];
           notice='正在准备'+listId(r.index)+'…';draw();
           try {
             const before=await inspect(r.id);
@@ -140,6 +141,7 @@ export function offlinePanel({app,episode,pos,focus,save,inspect,generate,analys
   }
   async function open(){
     if(busy()){visible=true;draw();return;}
+    if(!pos.offlineSelection){selected.clear();selected.add(pos.index);}
     visible=true;scanned=false;phase='scan';notice='';draw();window.scrollTo(0,0);
     try{await scan();config=await pricing().catch(()=>({}));}catch(e){notice=e.message || '无法读取本机文件';}
     phase='idle';draw();

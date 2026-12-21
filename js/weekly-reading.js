@@ -164,8 +164,16 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
   }
   if (episode) selected = progress().selected;
   const isCurrent = token => alive() && token === version;
-  const localSections = () => episode.paragraphs.map((p, i) => p.section !== episode.paragraphs[i - 1]?.section
-    ? { i, label: p.sectionNumber ? `${p.sectionNumber}. ${p.section}` : p.section || '正文' } : null).filter(Boolean);
+  const sections=[];
+  let ordinal=0;
+  for(const [i,p] of episode.paragraphs.entries()){
+    const last=sections.at(-1);
+    if(!last || last.name!==p.section || last.sourceNumber!==p.sectionNumber){
+      sections.push({i,end:i+1,name:p.section,sourceNumber:p.sectionNumber,
+        label:p.section?`第 ${p.sectionNumber||ordinal+1} 节 · ${p.section}`:'正文'});
+      if(p.section)ordinal=p.sectionNumber||ordinal+1;
+    }else last.end=i+1;
+  }
 
   async function loadMeta(p, id) {
     id ??= await weeklyHash(p.text);
@@ -363,7 +371,7 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
         cursor.fullTime = 0;
         save();
         if (p !== episode.paragraphs.at(-1) && continuous) { void play(episode.paragraphs[cursor.fullIndex], token, true); return; }
-      } else if ($('#weekly-loop', app)?.checked) {
+      } else if (cursor.loop===true) {
         audio.currentTime = bounds[0];
         audio.play().catch(() => {});
         return;
@@ -419,9 +427,9 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
   function renderControls() {
     const play = $('#weekly-play', app), full = $('#weekly-full', app);
     if (play) {
-      const paused=playerState !== 'playing'||continuous;
-      play.innerHTML=glyph(paused?'play':'pause');play.setAttribute('aria-label',playerState==='paused'?'继续播放':paused?'播放':'暂停');
-      play.setAttribute('aria-pressed', String(playerState === 'playing' && !continuous));
+      const paused=playerState !== 'playing'&&!continuous;
+      play.innerHTML=glyph(paused?'play':'pause');play.setAttribute('aria-label',continuous?'停止连播':playerState==='paused'?'继续播放':paused?'播放':'暂停');
+      play.setAttribute('aria-pressed', String(!paused));
     }
     if(full){let jump=$('#weekly-missing-jump',app);if(jump)jump.remove();if(typeof notice==='string'&&notice.includes('段缺旁白')){jump=document.createElement('button');jump.id='weekly-missing-jump';jump.className='btn-text';jump.textContent='去第 '+(progress().fullIndex+1)+' 段';jump.onclick=()=>change(progress().fullIndex);full.after(jump)}}
     if (full) full.textContent = continuous ? '停止连播 · 第 '+(progress().fullIndex+1)+' 段' : '继续上次 · 第 '+(progress().fullIndex+1)+' 段';
@@ -492,7 +500,7 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
   const offline=offlinePanel({app,episode,pos:progress(),focus:state.focus,save,inspect,generate:prepareAudio,
     analyse:async p=>analyseOnce(p,await weeklyHash(p.text),true),
     pricing:pricing,
-    native:nativeWeeklyReading,alive,signal:lifetime.signal,back:()=>void render(),jump:i=>{progress().reveal=true;progress().mode='paragraph';change(i);window.scrollTo(0,0);}});
+    native:nativeWeeklyReading,alive,signal:lifetime.signal,back:()=>void render(),jump:(i,audio)=>{listenMode=audio;progress().reveal=true;progress().mode=audio?'sentence':'paragraph';change(i);window.scrollTo(0,0);}});
   async function pricing(){
     if(!nativeWeeklyReading)return request('pricing-models').catch(()=>({}));
     const {region,model,textModel}=await weeklyConfig();return {region,model,textModel,asr:'seed-streaming'};
@@ -642,7 +650,9 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
     let focus = cleanWeeklyFocus(state.focus[id] ?? p.focus, p.text);
     const mergedFocus=f=>[...(pos.studied[id]||[]),...f.phrases].map(x=>({...x,start:x.start??termOffset(p.text,x.quote),meaning:confirmedMeaning(state.explanations,termKey(id,p.text,x.quote,x.start),x.meaning||state.lessons[termKey(id,p.text,x.quote,x.start)]?.meaning||f.phrases.find(y=>y.quote===x.quote)?.meaning)})).filter((x,i,a)=>a.findIndex(y=>y.quote===x.quote&&y.start===x.start)===i);
     focus.phrases=mergedFocus(focus);
-    const chapterStart = episode.paragraphs.findIndex(x => x.section === p.section);
+    const chapter=sections.find(s=>pos.index<s.end);
+    const progressLabel=(chapter?.name?`本节第 ${pos.index-chapter.i+1} / ${chapter.end-chapter.i} 段 · `:'')
+      +`全文第 ${pos.index+1} / ${episode.paragraphs.length} 段`;
     const exampleKey=writingQuote?lessonKey(writingQuote):'';
     const draft = (exampleKey?pos.examples[exampleKey]:pos.drafts[id]) ?? '';
     const sentenceEnabled = !p.fragment&&meta?.cuts?.length === p.sentences.length + 1;
@@ -662,10 +672,12 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
       </header>
       <div class="reader-menu" id="reader-menu" popover>
         <button class="btn-text" id="weekly-read">阅读全文</button>
-        ${localSections().length>1?`<label class="weekly-chapters">目录 <select id="weekly-chapter">${localSections().map(x => `<option value="${x.i}" ${x.i === chapterStart ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>`:''}
-        <button class="btn-text" id="weekly-batch-open">离线准备 · 选择段落</button>
       </div>
-      <div class="reader-progress"><span>第 ${pos.index+1} / ${episode.paragraphs.length} 段${pos.completedAt?' · 阅读完成':''}</span><button class="btn-text" id="weekly-review">本篇学过 ›</button></div>
+      <div class="weekly-actions article-outline" aria-label="文章导航">
+        ${p.section||sections.length>1?`<label class="weekly-chapters">章节 <select id="weekly-chapter">${sections.map(x => `<option value="${x.i}" ${x===chapter?'selected':''}>${esc(x.label)}（全文第 ${x.i+1}${x.end>x.i+1?'–'+x.end:''} 段）</option>`).join('')}</select></label>`:''}
+        <button class="btn-text" id="weekly-batch-open">选段与生成</button>
+      </div>
+      <div class="reader-progress"><span>${progressLabel}${pos.completedAt?' · 阅读完成':''}</span><button class="btn-text" id="weekly-review">本篇学过 ›</button></div>
       <div class="reader-modes" aria-label="学习模式"><button id="weekly-reading-mode" aria-pressed="${!listenMode}">精读</button><button id="weekly-listening-mode" aria-pressed="${listenMode}">精听</button></div>
       <section class="weekly-practice">
         <div class="reader-listen" ${listenMode?'':'hidden'}>
@@ -676,9 +688,10 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
           <button type="button" id="weekly-prepare" class="btn btn-pri" ${meta ? 'hidden' : ''}>准备旁白</button>
           <button id="weekly-forward" ${single?'':'hidden'} aria-label="下一句">${glyph('next')}</button>
           <button type="button" id="weekly-mode" ${sentenceEnabled ? '' : 'disabled'}>${single?'整段':'单句'}</button>
-          <label class="weekly-loop" title="循环播放"><input type="checkbox" id="weekly-loop" aria-label="循环播放" ${pos.loop !== false ? 'checked' : ''}><span aria-hidden="true">↻</span></label>
           <button type="button" class="btn btn-ghost" id="weekly-speed" aria-controls="weekly-speed-panel" aria-expanded="${speedOpen}" aria-label="旁白倍速 ${rateLabel()}">${rateLabel()}</button>
-        </div><small class="weekly-note" id="weekly-price" hidden></small><div class="weekly-actions"><button type="button" id="weekly-replay" class="btn-text" ${meta?'':'hidden'}>从头重听</button></div>
+        </div><small class="weekly-note" id="weekly-price" hidden></small><div class="reader-repeat-row">
+          <div class="reader-repeat" role="group" aria-label="播放方式"><button type="button" id="weekly-once" aria-pressed="${pos.loop!==true}">播放一次</button><button type="button" id="weekly-loop" aria-pressed="${pos.loop===true}">循环${single?'本句':'本段'}</button></div>
+          <button type="button" id="weekly-replay" class="btn-text" ${meta?'':'hidden'}>重听${single?'本句':'本段'}</button></div>
         <div class="weekly-speed-panel" id="weekly-speed-panel" ${speedOpen ? '' : 'hidden'}>
           <div class="weekly-speed-heading">
             <label for="weekly-speed-slider">旁白倍速</label>
@@ -697,7 +710,7 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
           <p class="weekly-text" lang="en" id="weekly-passage">${highlighted(paragraph, focus.phrases)}</p>
           <p class="weekly-point" id="weekly-translation" lang="zh-CN" ${showTranslation?'':'hidden'}>${esc(translation||'')}</p>
           <div class="weekly-actions">
-            <button class="btn-text" id="weekly-read-aloud" aria-label="朗读本段">朗读</button>
+            ${listenMode?'':'<button class="btn-text" id="weekly-read-aloud">系统朗读</button>'}
             <button class="btn-text" id="weekly-translate" aria-expanded="${showTranslation}">译文</button>
             ${single&&supplied?`<details><summary>看整段译文</summary><p>${esc(supplied)}</p></details>`:''}
             <button type="button" class="btn-text" id="weekly-focus" ${state.focus[id]?'hidden':''}>提取重点</button>
@@ -789,7 +802,11 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
     });
     on('understood', () => { understood[understoodKey] = !understood[understoodKey]; save(); stopNarration(); playerState = 'idle'; continuous = false; void render(); });
     on('transcript', e => { if(listenMode){pos.reveal = e.target.open; save();} }, 'toggle');
-    on('loop', e => { pos.loop = e.target.checked; save(); }, 'change');
+    for(const [id,loop] of [['once',false],['loop',true]])on(id,()=>{
+      pos.loop=loop;save();
+      $('#weekly-once',app).setAttribute('aria-pressed',String(!loop));
+      $('#weekly-loop',app).setAttribute('aria-pressed',String(loop));
+    });
     on('speed', e => {
       speedOpen = !speedOpen;
       $('#weekly-speed-panel', app).hidden = !speedOpen;
@@ -806,7 +823,10 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
       if (mountedAudio) setNarrationRate(mountedAudio);
     }, 'input');
     on('speed-slider', save, 'change');
-    on('play', () => { if (continuous) stopNarration(); continuous = false; void play(p, token); });
+    on('play', () => {
+      if(continuous){if(mountedAudio)pos.fullTime=mountedAudio.currentTime;stopNarration();continuous=false;playerState='idle';save();renderControls();return}
+      void play(p, token);
+    });
     for(const [n,i] of [['from',pos.index],['restart',0]])on(n,()=>{pos.fullIndex=i;pos.fullTime=0;continuous=true;save();void play(episode.paragraphs[i],token,true)});
     on('full', () => {
       if (continuous) { stopNarration(); continuous = false; playerState = 'idle'; save(); renderControls(); return; }
@@ -825,7 +845,12 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
       try { await task; message = '旁白已就绪'; }
       catch (error) { message = error?.message ? error : '旁白生成失败，请重试'; }
       if (!alive()) return;
-      if (isCurrent(token)) { notice = message; renderControls(); if(metadata.has(id)&&listenMode)void play(p,token); }
+      if (isCurrent(token)) {
+        notice = message;
+        if(metadata.has(id)&&listenMode){
+          await render(); // Refresh the sentence controls with the newly verified cuts.
+        }else renderControls();
+      }
       refreshPassage();
     });
     on('focus', async e => {
@@ -1026,9 +1051,9 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
       const prepare = $('#weekly-prepare', app);
       prepare.hidden = Boolean(currentMeta);
       prepare.disabled = batchBusy() || narrationTasks.has(id);
-      prepare.textContent = narrationTasks.has(id) ? '生成中…' : '生成并播放 · 计费';
+      prepare.textContent = narrationTasks.has(id) ? '生成中…' : '生成旁白 · 计费';
       $('#weekly-replay',app).hidden=!currentMeta;if(currentMeta)$('#weekly-price',app).hidden=true;
-      prepare.setAttribute('aria-label',narrationTasks.has(id)?'生成旁白中':'生成并播放本段旁白');
+      prepare.setAttribute('aria-label',narrationTasks.has(id)?'生成旁白中':'生成本段旁白');
       $('#weekly-play', app).hidden = !currentMeta;
       $('#weekly-mode', app).disabled = p.fragment||currentMeta?.cuts?.length !== p.sentences.length + 1;
       $('#weekly-focus', app).disabled = batchBusy() || focusTasks.has(id);

@@ -71,8 +71,6 @@
 .weekly-practice{border-block:1px solid var(--line);padding:16px 0}
 .weekly-position{color:var(--fg-2);font-size:13px;margin-bottom:12px}
 .weekly-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.weekly-loop{display:flex;align-items:center;gap:4px;margin-left:3px;min-height:36px}
-.weekly-loop input{accent-color:var(--acc)}
 .weekly-reading details{padding:12px 0}
 .weekly-reading summary{color:var(--acc-d);font-weight:650;cursor:pointer;padding:4px 0}
 .weekly-text{margin:9px 0;line-height:1.7;font-size:17px;user-select:text}
@@ -197,6 +195,9 @@ body:has(#app[data-route="weekly"]) #tabbar { display:none; }
 .reader-menu:popover-open { display:grid; }
 .reader-menu button { text-align:left; }
 .reader-menu .weekly-chapters { margin:0; }
+.article-outline {align-items:center; margin:8px 0}
+.article-outline .weekly-chapters {flex:1;min-width:0;margin:0}
+.article-outline select {width:0;min-width:0}
 .reader-workspace .weekly-header { margin:4px 0 12px; }
 .reader-workspace .weekly-header h1 { font:600 clamp(19px,4vw,24px)/1.3 var(--f-cn); letter-spacing:-.02em; }
 .reader-progress { display:flex; justify-content:space-between; font-size:12px; color:var(--fg-2); }
@@ -219,12 +220,12 @@ body:has(#app[data-route="weekly"]) #tabbar { display:none; }
 .reader-workspace .weekly-output label { display:block; margin-top:12px; }
 .reader-workspace .reader-listen { padding:16px 0; }
 .reader-player { gap:5px; justify-content:space-between; }
-.reader-player button,.reader-player .weekly-loop { flex:0 1 auto; border:0; min-height:40px; padding:0 7px; font-size:14px; }
+.reader-player button { flex:0 1 auto; border:0; min-height:40px; padding:0 7px; font-size:14px; }
 .reader-player :is(#weekly-play,#weekly-prepare) { padding:0 13px; border-radius:24px; }
-.reader-player .weekly-loop { position:relative; color:var(--fg-2); font-size:22px; }
-.reader-player .weekly-loop input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
-.reader-player .weekly-loop:has(:checked) { color:var(--acc-d); }
-.reader-player .weekly-loop:focus-within { outline:2px solid var(--acc); }
+.reader-repeat-row {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px}
+.reader-repeat {display:inline-flex;border:1px solid var(--line-2);border-radius:9px;padding:2px}
+.reader-repeat button {padding:0 12px;min-height:40px;border:0;border-radius:6px;color:var(--fg-2);font-size:14px}
+.reader-repeat button[aria-pressed="true"] {background:var(--acc-d);color:white;font-weight:600}
 .reader-workspace .weekly-pages { padding:6px 0; }
 .word-drawer:not([open]) { display:none; }
 body:has(.word-drawer[open]) { overflow:hidden; }
