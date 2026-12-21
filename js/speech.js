@@ -3,6 +3,7 @@
    打字练出来的是写作检索，不是口语检索。所以答题默认用嘴。 */
 
 import { Capacitor } from '@capacitor/core';
+import { beginReadingCall } from './reading-usage.js';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
 import {
   activeServiceProfile,
@@ -23,6 +24,29 @@ export const canListen = () => (
   || !!SR
 );
 export const canSpeak = () => isCloudSpeechReady() || 'speechSynthesis' in window;
+
+// A dictation session owns its recognizer. Finishing allows the final transcript
+// to arrive; disposing drops callbacks when the reader closes or changes phrase.
+export function startQuestionDictation({onText,onEnd,onError,lang='zh-CN'}) {
+  let active=true, ending=false, finish=null;
+  const end=()=>{ if(active){ active=false; onEnd(); } };
+  const error=e=>{ if(active){ active=false; onError(e); } };
+  if(isCloudSpeechReady() && canUseCloudRecognition(state.settings.speechApiKey)){
+    let failed;const cloudError=e=>{failed?.();error(e);};
+    startCloudRecognition({profile:activeServiceProfile(),apiKey:state.settings.speechApiKey,
+      onRequest:()=>{failed=beginReadingCall('dictate');},onResult:r=>{if(active)onText(r.text);},onEnd:end,onError:cloudError
+    }).then(stop=>{finish=stop;if(ending||!active)stop();}).catch(cloudError);
+  } else if(SR) {
+    const sr=new SR();
+    sr.lang=lang; sr.continuous=true; sr.interimResults=true;
+    sr.onresult=e=>{if(active)onText(Array.from(e.results,r=>r[0].transcript).join(' ').trim());};
+    sr.onerror=e=>error(new Error(({'not-allowed':'麦克风权限被拒绝','audio-capture':'未找到可用的麦克风','no-speech':'没有听到声音，请再试一次','network':'语音识别服务连接失败'})[e.error] || '语音识别未完成，请重试'));
+    sr.onend=end;
+    finish=()=>sr.stop();
+    try{sr.start();}catch(e){error(e);}
+  } else error(new Error('当前环境不支持语音输入，可以直接打字'));
+  return { stop(){ending=true;finish?.();}, dispose(){active=false;ending=true;finish?.();} };
+}
 
 let rec = null;
 let cloudStop = null;

@@ -209,6 +209,7 @@ export async function startCloudRecognition(options: {
   profile: ServiceProfile;
   apiKey: string;
   onResult?: (result: CloudSpeechResult) => void;
+  onRequest?: () => void;
   onEnd?: () => void;
   onError?: (error: Error) => void;
 }): Promise<() => void> {
@@ -241,6 +242,7 @@ export async function startCloudRecognition(options: {
   }));
 
   try {
+    options.onRequest?.();
     await CloudSpeech.startRecognition({
       apiKey: options.apiKey,
       url: options.profile.speech.asrUrl,
