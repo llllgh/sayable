@@ -56,6 +56,15 @@ it('requests only missing translation IDs and never overwrites saved translation
  const result=await requestAnalysis(p,async(_,payload)=>{expect(JSON.parse(payload).translate).toEqual([1]);return {translations:[{id:0,zh:'错误覆盖'},{id:1,zh:'团队尚不了解。'}],terms:[{}]}},prior);
  expect(result.translations).toEqual(['认知。','团队尚不了解。']);expect(result.incomplete).toBe(true);
 });
+it('separates a plain title and repeated isolated headings from prose by default',()=>{
+  const source='\uFEFF\r\nOcean Notes\r\n\r\nA calm surface\r\n\r\nIt looks calm. Look again.\r\n\r\nBeneath the surface\r\n\r\nWater moves.';
+  const p=parseWeeklySource(source);
+  expect(p.title).toBe('Ocean Notes');expect(p.paragraphs.map(x=>x.section)).toEqual(['A calm surface','Beneath the surface']);
+  expect(p.paragraphs[0].sentences).toEqual(['It looks calm.','Look again.']);
+  const plain=parseWeeklySource('We stopped.\n\nThe boat\nwas moving.');
+  expect(plain.title).toBe('本周文章');expect(plain.paragraphs.map(x=>x.text)).toEqual(['We stopped.','The boat was moving.']);
+  expect(parseWeeklySource(source,{titleLine:-1,titles:[]}).paragraphs).toHaveLength(5);
+});
 it('makes a single-line-break outline opt-in and keeps a colon-only prompt local',()=>{
  const plain='Adoption\nThere are two barriers:\nAwareness. People need time.\nDeployment. Integration takes work.';
  expect(titleCandidates(plain)[0].i).toBe(0);

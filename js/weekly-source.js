@@ -58,9 +58,23 @@ function clean(line) {
 }
 
 export function titleCandidates(raw){if(/^#{1,6}\s/m.test(raw))return [];return raw.split(/\r?\n/).flatMap((line,i)=>{const s=line.trim();return s.length>0&&s.length<=75&&/[a-z]/i.test(s)&&!/[.!?;:]$/.test(s)&&s.split(/\s+/).length<=10?[{i,text:s}]:[]}).slice(0,32)}
+// Infer only from isolated short lines, never from lines inside wrapped prose.
+export function plainOutline(raw) {
+  const source=raw.trim(),lines=source.split(/\r?\n/);
+  const isolated=titleCandidates(source).filter(({i,text})=>
+    (!i||!lines[i-1].trim()) && lines[i+1]!==undefined && !lines[i+1].trim()
+    && !/[.!?]["'”’)]?$/.test(text) && !/^https?:|^[-*>]/i.test(text));
+  const titleLine=isolated[0]?.i===0 && lines.some(s=>/[.!?]["'”’)]?\s*$/.test(s))?0:-1;
+  const titles=isolated.filter(x=>x.i>0).map(x=>x.i);
+  return {titleLine,titles:titles.length>=2?titles:[]};
+}
 export function parseWeeklySource(raw,options={}) {
   const lines = raw.replace(/^\uFEFF/, '').replace(/\r/g, '').trim().split('\n');
-  const chosen=new Set(options.titles||[]);for(let i=0;i<lines.length;i++)if(chosen.has(i))lines[i]='## '+lines[i];
+  const layout=options.titles===undefined?plainOutline(raw):options,chosen=new Set(layout.titles);
+  for(let i=0;i<lines.length;i++) {
+    if(i===layout.titleLine)lines[i]='# '+lines[i];
+    else if(chosen.has(i))lines[i]='## '+lines[i];
+  }
   const titleIndex = lines.findIndex(line => /^#\s+(?!#)/.test(line));
   const title = clean(lines[titleIndex]?.replace(/^#\s+/, '') || '本周文章');
   const nextLine = titleIndex >= 0 ? lines.slice(titleIndex + 1).find(line => line.trim()) : '';

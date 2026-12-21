@@ -3,7 +3,7 @@ import { addArticle, archiveSelection, editArticle, listArticles, readingState, 
 import { selectArticles } from './article-selection.js';
 import { manageSelectedContent } from './reading-storage-view.js';
 import {localDay,reviewAfter,confirmedMeaning} from './work-english.js';
-import { titleCandidates,parseWeeklySource,readWeeklySourceFile } from './weekly-source.js';
+import { plainOutline,titleCandidates,parseWeeklySource,readWeeklySourceFile } from './weekly-source.js';
 
 const bookLink = a => '#read/' + a.id;
 function position(a) {
@@ -75,16 +75,22 @@ export function importArticle(app, active) {
     state.importDraft = field.value;
     try { persistReading(); } catch { status.textContent = '草稿未保存；仍可直接加入书架。'; }
   }
-  let timer,titles=[],lineBreaks=false;
-  const options=()=>({titles,lineBreaks});
+  let timer,override,lineBreaks=false;
+  const options=()=>({...override,lineBreaks});
   const preview=()=>{const host=$('#import-preview',app);if(!host)return;host.replaceChildren();if(!field.value.trim()||field.value.length>500000)return;
-    const candidates=titleCandidates(field.value.trim());const p=parseWeeklySource(field.value,options()),sections=p.reader.blocks.filter(x=>x.kind==='heading');host.innerHTML='<details><summary>导入预览 · '+sections.length+' 个标题 · '+p.paragraphs.length+' 个练习段</summary>'+p.paragraphs.slice(0,2).map(x=>'<p>'+esc(x.text)+'</p>').join('')+'</details>'+(candidates.length?'<details><summary>调整纯文本结构</summary><label><input type="checkbox" data-lines '+(lineBreaks?'checked':'')+'>按原换行分段</label>'+candidates.map(v=>'<label><input type="checkbox" data-title="'+v.i+'" '+(titles.includes(v.i)?'checked':'')+'>设为标题：'+esc(v.text)+'</label>').join('')+'</details>':'');host.onchange=e=>{const el=e.target;if(el.hasAttribute('data-lines'))lineBreaks=el.checked;else if(el.hasAttribute('data-title'))titles=el.checked?[...titles,+el.dataset.title]:titles.filter(v=>v!==+el.dataset.title);preview();host.querySelector('details:last-child').open=true};};
-  preview();field.oninput = () => { revision++; filename = '';titles=[];lineBreaks=false; draft();clearTimeout(timer);timer=setTimeout(preview,240); };
+    const layout=override||plainOutline(field.value),candidates=titleCandidates(field.value.trim());
+    const p=parseWeeklySource(field.value,{...layout,lineBreaks}),sections=p.reader.blocks.filter(x=>x.kind==='heading');
+    host.innerHTML='<strong>'+esc(p.title)+'</strong><details><summary>导入预览 · '+sections.length+' 节 · '+p.paragraphs.length+' 个练习段</summary>'+sections.map(s=>'<p>'+esc(s.text||s.translation)+'</p>').join('')+p.paragraphs.slice(0,1).map(x=>'<p>'+esc(x.text)+'</p>').join('')+'</details>'+(candidates.length?'<details><summary>调整纯文本结构</summary><label><input type="checkbox" data-lines '+(lineBreaks?'checked':'')+'>按原换行分段</label>'+candidates.map(v=>'<label>'+esc(v.text)+' <select data-role="'+v.i+'">'+[['body','正文'],['title','篇名'],['section','节标题']].map(([k,s])=>'<option value="'+k+'" '+((layout.titleLine===v.i?'title':layout.titles.includes(v.i)?'section':'body')===k?'selected':'')+'>'+s+'</option>').join('')+'</select></label>').join('')+'</details>':'');
+    host.onchange=e=>{const el=e.target;if(el.hasAttribute('data-lines'))lineBreaks=el.checked;else if(el.hasAttribute('data-role')){
+      const i=Number(el.dataset.role);override={titleLine:el.value==='title'?i:layout.titleLine===i?-1:layout.titleLine,titles:layout.titles.filter(x=>x!==i)};
+      if(el.value==='section')override.titles.push(i);
+    }preview();host.querySelector('details:last-child').open=true};};
+  preview();field.oninput = () => { revision++; filename = '';override=undefined;lineBreaks=false; draft();clearTimeout(timer);timer=setTimeout(preview,240); };
   $('#file-open', app).onclick = () => file.click();
   file.onchange = async () => {
     const selected = file.files[0], ticket = ++revision;
     if (!selected) return;
-    try { const raw = await readWeeklySourceFile(selected); if (!active() || ticket !== revision) return; field.value = raw; filename = selected.name;titles=[];lineBreaks=false; draft();preview(); }
+    try { const raw = await readWeeklySourceFile(selected); if (!active() || ticket !== revision) return; field.value = raw; filename = selected.name;override=undefined;lineBreaks=false; draft();preview(); }
     catch(e) { status.textContent = e.message; }
   };
   $('form', app).onsubmit = async e => {

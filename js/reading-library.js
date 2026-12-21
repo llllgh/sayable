@@ -1,5 +1,5 @@
 import { createStore, keys, getMany, get, setMany, update, clear, delMany } from 'idb-keyval';
-import { parseWeeklySource, validateWeeklySource, weeklyHash } from './weekly-source.js';
+import { parseWeeklySource, plainOutline, validateWeeklySource, weeklyHash } from './weekly-source.js';
 
 const db = createStore('locue-reading-library', 'articles');
 const legacyKey = 'locue-weekly-pilot-v1';
@@ -20,14 +20,49 @@ export async function resetReading() { await clear(db); cached = undefined; loca
 export async function addArticle(raw, filename = '',layout={}) {
   if(/^https?:\/\/\S+$/i.test(raw.trim()))throw Error('这里只收到了网页链接。请复制文章正文，再粘贴到「导入文章」。');
   validateWeeklySource(raw);
-  const parsed = parseWeeklySource(raw,layout);
-  if (!parsed.paragraphs.length) throw new Error('没有找到英文正文，请粘贴英文或双语文章。');
   const id = await weeklyHash(raw);
   const metaKey = 'meta:' + id;
   const prior = await get(metaKey, db);
-  const title = parsed.title === '本周文章' ? filename.replace(/\.(txt|md)$/i, '') || parsed.paragraphs[0].sentences[0].slice(0, 72) : parsed.title;
-  const article = { title,layout,count: parsed.paragraphs.length, ...prior, id, archived: false, opened: Date.now() };
-  await setMany([[metaKey, article], ['text:' + id, raw]], db);
+  return saveStructure(raw,id,filename,layout,prior,false);
+}
+async function saveStructure(raw,id,filename,requested,prior,opening) {
+  const oldLayout={titles:[],...prior?.layout};
+  const preserve=prior && (prior.structureVersion || oldLayout.titles?.length || oldLayout.lineBreaks);
+  const layout=requested.titles!==undefined?requested:preserve?oldLayout:{...plainOutline(raw),...requested};
+  const parsed=parseWeeklySource(raw,layout), ps=parsed.paragraphs;
+  if(!ps.length)throw new Error('没有找到英文正文，请粘贴英文或双语文章。');
+  const stem=filename.replace(/\.(txt|md)$/i,''),fallback=stem.replaceAll('_',' ')||ps[0].sentences[0].slice(0,72);
+  const inferred=parsed.title==='本周文章'?fallback:parsed.title;
+  const legacyAuto=prior && !prior.structureVersion && !prior.renamed && parsed.title!=='本周文章' && (prior.title===stem || prior.title.replaceAll('_',' ')===parsed.title);
+  const title=prior && !legacyAuto?prior.title:inferred;
+  const article={...prior,id,title,layout,count:ps.length,structureVersion:2,archived:opening?prior.archived:false,opened:opening?prior.opened:Date.now()};
+  const state=readingState(),before=state.progress?.[id];
+  const shape=l=>JSON.stringify([l.titleLine??-1,l.titles||[],!!l.lineBreaks]);
+  if(before && prior && shape(oldLayout)!==shape(layout)){
+    const old=parseWeeklySource(raw,oldLayout).paragraphs;
+    // Match occurrences in source order so repeated paragraphs stay distinct.
+    const buckets=new Map(),used=new Map();
+    ps.forEach((p,i)=>{if(!buckets.has(p.text))buckets.set(p.text,[]);buckets.get(p.text).push(i)});
+    const map=old.map(p=>{const n=used.get(p.text)||0;used.set(p.text,n+1);return buckets.get(p.text)?.[n]});
+    const nearest=i=>{for(let j=i;j<map.length;j++)if(map[j]!=null)return map[j];return ps.length-1};
+    const pos=structuredClone(before);
+    pos.index=nearest(pos.index||0);const p=ps[pos.index];pos.anchor={block:p.blockIndex,offset:p.blockOffset};
+    if(map[before.index]==null){pos.sentence=0;delete pos.selected;delete pos.selectedAt}
+    if(pos.fullIndex!=null){if(map[pos.fullIndex]==null)pos.fullTime=0;pos.fullIndex=nearest(pos.fullIndex)}
+    if(pos.readerAnchor){
+      const a=pos.readerAnchor,j=old.findIndex(x=>x.blockIndex===a.block&&x.blockOffset===a.offset);
+      if(j<0)delete pos.readerAnchor;
+      else{const target=ps[nearest(j)];pos.readerAnchor={from:nearest(a.from??before.index??0),block:target.blockIndex,offset:target.blockOffset}}
+    }
+    if(pos.offlineSelection)pos.offlineSelection=pos.offlineSelection.map(i=>map[i]).filter(i=>i!=null);
+    for(const card of Object.values(pos.reviewCards||{}))if(Number.isInteger(card.index)){
+      const end=nearest(card.index+(card.count||1)-1);card.index=nearest(card.index);card.count=Math.max(1,end-card.index+1);
+    }
+    state.progress[id]=pos;
+  }
+  try{if(state.progress?.[id]!==before)persistReading();
+    await setMany([['meta:'+id,article],['text:'+id,raw]],db);
+  }catch(e){if(before && state.progress[id]!==before){state.progress[id]=before;persistReading()}throw e}
   return article;
 }
 export async function migrateReading() {
@@ -44,12 +79,14 @@ export async function listArticles() {
 }
 export async function articleById(id) {
   const [meta, raw] = await getMany(['meta:' + id, 'text:' + id], db);
-  return meta && raw ? { ...meta, raw } : null;
+  if(!meta || !raw)return null;
+  const current=meta.structureVersion?meta:await saveStructure(raw,id,'',{},meta,true);
+  return {...current,raw};
 }
 export function editArticle(id, changes) {
   return update('meta:' + id, record => {
     if (!record) throw new Error('找不到这篇文章');
-    return { ...record, ...changes };
+    return { ...record, ...changes, ...(changes.title?{renamed:true}:{}) };
   }, db);
 }
 

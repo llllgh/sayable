@@ -9,6 +9,17 @@ vi.mock('idb-keyval', () => ({
   update: (k,fn) => records.set(k,fn(records.get(k))),
 }));
 const raw = '# Currents\n\nWarm water travels north.\n\nCold water sinks.';
+it('repairs a legacy TXT on opening, remapping saved positions to unchanged body text',async()=>{
+  const {articleById,readingState,addArticle,editArticle}=await import('../js/reading-library.js');
+  const source='Ocean Notes\n\nFirst layer\n\nWater moves. Ice melts.\n\nSecond layer\n\nWater sinks.';
+  const id=await weeklyHash(source);
+  records.set('meta:'+id,{id,title:'Ocean_Notes',layout:{titles:[]},count:5});
+  records.set('text:'+id,source);
+  const state=readingState();state.progress={[id]:{index:4,readerAnchor:{from:4,block:2,offset:0},fullIndex:2,fullTime:3,offlineSelection:[1,4],reviewCards:{r:{index:2,count:1}},drafts:{saved:'my notes'}}};
+  expect(await articleById(id)).toMatchObject({id,title:'Ocean Notes',count:2});
+  expect(state.progress[id]).toMatchObject({index:1,readerAnchor:{from:1,block:1,offset:0},fullIndex:0,fullTime:3,offlineSelection:[1],reviewCards:{r:{index:0,count:1}},drafts:{saved:'my notes'}});
+  await editArticle(id,{title:'Field notes'});expect(await addArticle(source,'Ocean_Notes.txt')).toMatchObject({id,title:'Field notes',count:2});
+});
 beforeEach(() => {
   vi.resetModules();
   records.clear();
