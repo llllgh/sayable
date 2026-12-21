@@ -32,6 +32,9 @@ android {
         }
     }
     buildTypes {
+        debug {
+            if (project.hasProperty('locuePreview')) applicationIdSuffix ".geminitest"
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

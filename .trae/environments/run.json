@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "defaultActionId": "android-preview",
+  "actions": [{
+    "id": "android-preview", "name": "Android 模拟器 · 精读预览",
+    "command": "bash scripts/android-preview.sh", "cwd": ".", "env": {},
+    "background": false, "source": "agent", "open": {"type": "terminal"}
+  }]
+}
