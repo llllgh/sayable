@@ -80,7 +80,7 @@ export function parseWeeklySource(raw) {
     let sentences = [];
     function add() {
       if (!sentences.length) return;
-      paragraphs.push({ section, sectionNumber, text: sentences.join(' '), sentences });
+      paragraphs.push({ section, sectionNumber, blockIndex:blocks.length-1, text: sentences.join(' '), sentences });
       sentences = [];
     }
     for (const item of sentenceSegmenter.segment(text)) {

@@ -1,0 +1,77 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import { weeklyHash } from '../js/weekly-source.js';
+const records = vi.hoisted(() => new Map());
+vi.mock('idb-keyval', () => ({
+  createStore: () => records, clear: () => records.clear(),
+  delMany: keys=>keys.forEach(k=>records.delete(k)),
+  keys: () => [...records.keys()], getMany: ks => ks.map(k => records.get(k)),
+  get: k => records.get(k), setMany: pairs => pairs.forEach(([k,v]) => records.set(k,v)),
+  update: (k,fn) => records.set(k,fn(records.get(k))),
+}));
+const raw = '# Currents\n\nWarm water travels north.\n\nCold water sinks.';
+beforeEach(() => {
+  vi.resetModules();
+  records.clear();
+  const storage = new Map();
+  vi.stubGlobal('localStorage', {getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)});
+});
+it('retains legacy progress and drafts across migration, duplicate imports and archiving', async () => {
+  const { migrateReading, listArticles, addArticle, articleById, editArticle, readingState } = await import('../js/reading-library.js');
+  const id = await weeklyHash(raw), progress = {index:1,sentence:2,drafts:{example:'My draft'}};
+  localStorage.setItem('locue-weekly-pilot-v1', JSON.stringify({custom:raw,progress:{[id]:progress}}));
+  await migrateReading();
+  await migrateReading();
+  await editArticle(id, {title:'Ocean',archived:true});
+  const b = await addArticle('# Maps\n\nMaps help us travel.');
+  expect((await listArticles()).filter(a=>!a.archived).map(a=>a.id)).toEqual([b.id]);
+  await addArticle(raw);
+  expect(await listArticles()).toHaveLength(2);
+  expect(await articleById(id)).toMatchObject({raw,title:'Ocean',archived:false});
+  expect(readingState().progress[id]).toEqual(progress);
+  expect(JSON.parse(localStorage.getItem('locue-weekly-pilot-v1')).custom).toBeUndefined();
+});
+it('retains the old source if the new article cannot be saved', async () => {
+  localStorage.setItem('locue-weekly-pilot-v1',JSON.stringify({custom:raw}));
+  const { migrateReading } = await import('../js/reading-library.js');
+  const spy = vi.spyOn(records,'set').mockImplementationOnce(()=>{throw Error('storage full')});
+  try { await expect(migrateReading()).rejects.toThrow('storage full'); }
+  finally { spy.mockRestore(); }
+  expect(JSON.parse(localStorage.getItem('locue-weekly-pilot-v1')).custom).toBe(raw);
+  await migrateReading();
+});
+
+it('permanently removes only the selected original and its exclusive learning data', async()=>{
+  const {readingState,removeArticle,articleById,addArticle}=await import('../js/reading-library.js');
+  const one=await addArticle(raw), two=await addArticle('# Other\n\nCold water sinks.');
+  const x=await weeklyHash('Warm water travels north.'), y=await weeklyHash('Cold water sinks.');
+  const articles=[{...one,hashes:[x,y]},{...two,hashes:[y],archived:true}];
+  const state=readingState();
+  Object.assign(state,{progress:{[one.id]:{index:1},[two.id]:{index:0}},focus:{[x]:1,[y]:2},lessons:{['v1:'+x+':warm']:1,['v1:'+y+':cold']:2}});
+  await expect(removeArticle(articles,'all')).rejects.toThrow();
+  await removeArticle(articles,one.id);
+  expect(await articleById(one.id)).toBeNull();
+  expect((await articleById(two.id)).title).toBe('Other');
+  expect(state).toMatchObject({focus:{[y]:2},progress:{[two.id]:{index:0}}});
+  expect(state.progress[one.id]).toBeUndefined();
+  expect(state.focus[x]).toBeUndefined();
+  expect(Object.keys(state.lessons)).toEqual(['v1:'+y+':cold']);
+});
+
+it('archives and deletes a selection without touching an unselected book or shared notes',async()=>{
+  const {readingState,removeArticle,articleById,archiveSelection,addArticle}=await import('../js/reading-library.js');
+  const one=await addArticle(raw), two=await addArticle('# Also\n\nWarm water travels north.'), keep=await addArticle('# Keep\n\nCold water sinks.');
+  const ids=[one.id,two.id];
+  await archiveSelection(ids,true);
+  expect((await articleById(one.id)).archived).toBe(true);
+  expect((await articleById(keep.id)).archived).toBe(false);
+  await archiveSelection(ids,false);
+  expect((await articleById(two.id)).archived).toBe(false);
+  const books=[{...one,hashes:['a','b']},{...two,hashes:['a']},{...keep,hashes:['b']}];
+  const s=readingState();Object.assign(s,{focus:{a:1,b:2},lessons:{'v1:a:one':1,'v1:b:two':2},progress:{[one.id]:{},[two.id]:{},[keep.id]:{index:1}}});
+  await expect(removeArticle(books,[one.id,'0'.repeat(64)])).rejects.toThrow();
+  await removeArticle(books,ids);
+  expect(await Promise.all(ids.map(articleById))).toEqual([null,null]);
+  expect((await articleById(keep.id)).title).toBe('Keep');
+  expect(s.focus).toEqual({b:2});expect(s.lessons).toEqual({'v1:b:two':2});
+  expect(s.progress).toEqual({[keep.id]:{index:1}});
+});

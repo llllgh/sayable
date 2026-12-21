@@ -512,7 +512,7 @@ export async function resetAll() {
   await clearPersistedState();
   await clearProfileCredentials();
   localStorage.removeItem(KEY);
-  localStorage.removeItem('locue-weekly-pilot-v1');
+  await (await import('./reading-library.js')).resetReading();
   if (Capacitor.getPlatform() === 'android') {
     await Filesystem.rmdir({ directory: Directory.Data, path: 'weekly-reading', recursive: true }).catch(() => {});
   }
