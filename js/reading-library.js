@@ -17,16 +17,16 @@ export function exclusiveHashes(articles,ids){
 }
 export async function resetReading() { await clear(db); cached = undefined; localStorage.removeItem(legacyKey); }
 
-export async function addArticle(raw, filename = '') {
+export async function addArticle(raw, filename = '',layout={}) {
   if(/^https?:\/\/\S+$/i.test(raw.trim()))throw Error('这里只收到了网页链接。请复制文章正文，再粘贴到「导入文章」。');
   validateWeeklySource(raw);
-  const parsed = parseWeeklySource(raw);
+  const parsed = parseWeeklySource(raw,layout);
   if (!parsed.paragraphs.length) throw new Error('没有找到英文正文，请粘贴英文或双语文章。');
   const id = await weeklyHash(raw);
   const metaKey = 'meta:' + id;
   const prior = await get(metaKey, db);
   const title = parsed.title === '本周文章' ? filename.replace(/\.(txt|md)$/i, '') || parsed.paragraphs[0].sentences[0].slice(0, 72) : parsed.title;
-  const article = { title, count: parsed.paragraphs.length, ...prior, id, archived: false, opened: Date.now() };
+  const article = { title,layout,count: parsed.paragraphs.length, ...prior, id, archived: false, opened: Date.now() };
   await setMany([[metaKey, article], ['text:' + id, raw]], db);
   return article;
 }
@@ -74,7 +74,7 @@ export function recordsToRemove(articles, scope, state = readingState()) {
     ...ids.map(id=>['progress',id]),
     ...Array.from(exclusive,h=>['focus',h]),
     ...['lessons','explanations'].flatMap(group => Object.keys(state[group] || {})
-      .filter(k=>k.startsWith('v1:') && exclusive.has(k.split(':')[1])).map(k=>[group,k]))
+      .filter(k=>/^v[12]:/.test(k) && exclusive.has(k.split(':')[1])).map(k=>[group,k]))
   ].filter(([group,k])=>Object.hasOwn(state[group] || {},k));
 }
 export async function removeArticle(articles, scope) {

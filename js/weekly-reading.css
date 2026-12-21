@@ -244,4 +244,14 @@ body:has(.word-drawer[open]) { overflow:hidden; }
 .reader-icon,.reader-player button { display:inline-flex; justify-content:center; align-items:center; }
 .reader-player :is(#weekly-play,#weekly-prepare) { min-width:50px; }
 .weekly-reader .chosen { background:var(--acc-bg); }
+.word-drawer[data-tab="practice"]::backdrop {background:var(--surface)}
+.word-drawer[data-tab="practice"] .reader-icon[hidden] {display:none}
+.work-tools,.work-feedback,.weekly-output [data-work] {display:grid;gap:.65rem}
+.work-tools {grid-template-columns:1fr auto;align-items:center}
+.work-tools select {font:inherit;max-width:100%;color:inherit}
+.work-feedback {border-inline-start:3px solid var(--acc);padding-inline-start:.8rem}
+.work-feedback blockquote {margin:0;font-style:italic}
+.weekly-output :is(blockquote,p),.weekly-reader-en {overflow-wrap:anywhere}
+.weekly-output [data-check] {justify-self:start}
+.weekly-output:has([data-work]) details {padding:.35rem 0}
 .revise-entry { justify-self:start; font-size:13px; }

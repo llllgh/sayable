@@ -19,7 +19,7 @@ async function inventory() {
   for (const meta of await listArticles()) {
     const book = await articleById(meta.id);
     if (!book) continue;
-    const hashes = await Promise.all(parseWeeklySource(book.raw).paragraphs.map(p=>weeklyHash(p.text)));
+    const hashes = await Promise.all(parseWeeklySource(book.raw,book.layout).paragraphs.map(p=>weeklyHash(p.text)));
     articles.push({...meta, hashes, rawBytes:bytesOf(book.raw), metaBytes:bytesOf(JSON.stringify(meta))});
   }
   const stateBytes = bytesOf(JSON.stringify(readingState()));

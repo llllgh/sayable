@@ -13,6 +13,7 @@ export async function initializeReadingPlatform() {
   await Keyboard.addListener('keyboardDidHide', () => document.body.classList.remove('keyboard-open'));
   await App.addListener('backButton', () => {
     if (document.body.classList.contains('keyboard-open')) { void Keyboard.hide(); return; }
+    if(window.getSelection()?.toString()){window.getSelection().removeAllRanges();return}
     const drawerClose=document.querySelector('#weekly-lesson[open] #weekly-lesson-close');
     if(drawerClose){drawerClose.click();return;}
     const menu=document.querySelector('#reader-menu:popover-open');

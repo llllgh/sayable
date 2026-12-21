@@ -9,7 +9,7 @@ export function offlinePanel({app,episode,pos,focus,save,inspect,generate,analys
   const selected=new Set((pos.offlineSelection ?? [pos.index]).filter(i=>episode.paragraphs[i]));
   const failures=pos.offlineFailures ??= {};
   const textErrors=pos.studyFailures ??= {};
-  const types=pos.prepareTypes ??= {audio:true,text:true};
+  const types=pos.prepareTypes ??= {audio:true,text:true};types.clips??=native;
   let clipFiles=new Map(), choicesOpen=false;
   let rows=[], config={}, phase='scan', paused=false, visible=false, notice='', scanned=false, wake;
   const busy=()=>phase==='running';
@@ -41,19 +41,20 @@ export function offlinePanel({app,episode,pos,focus,save,inspect,generate,analys
     const en=brief?.en || r.p.sentences[0];
     const zh=brief?.zh || data?.point || tr;
     const status=r.status==='ready' ? offlineLabel+(r.meta?.cuts?.length!==r.p.sentences.length+1?' · 仅整段':'')
-      : failures[r.id] ? (r.status==='verify'?'待核对':'未就绪') : r.status==='verify'?'已下载 · 待核对':'未生成';
+      : r.status==='mismatch'?'内容不符 · 可重验':failures[r.id] ? (r.status==='verify'?'待核对':'未就绪') : r.status==='verify'?'已下载 · 待核对':'未生成';
     return `<div class="offline-row"><label><input type="checkbox" data-pick="${r.index}" ${selected.has(r.index)?'checked':''} ${busy()?'disabled':''}>
-      <span><b>${listId(r.index)}</b> <small>旁白：${status} · 解析：${r.textReady?'已就绪':r.analysis?'待补发音':'未准备'}</small><span lang="en">${esc(en)}</span>
+      <span><b>${listId(r.index)}</b> <small>旁白：${status} · 解析：${r.textReady?'已就绪':r.analysis?.incomplete?'待补解析':r.analysis?'待补发音':'未准备'}</small><span lang="en">${esc(en)}</span>
       <span lang="zh-CN">${zh?(!brief && !data?.point?'原段译文：':'')+esc(zh):'英文原文节选 · 尚无中文大意'}</span></span></label>
       ${failures[r.id] && r.status!=='ready'?'<p class="weekly-note">'+esc(failures[r.id])+'</p>':''}
       ${textErrors[r.id] && !r.textReady?'<p class="weekly-note">'+esc(textErrors[r.id])+'</p>':''}
+      ${r.status==='mismatch'&&!busy()?'<button class="btn-text" data-regenerate="'+r.index+'">重新生成旁白 · 计费</button>':''}
       ${(r.analysis||r.status==='ready') && !busy()?'<button class="btn-text" data-listen="'+r.index+'">进入这段</button>':''}</div>`;
   }
   function updateChoice(){
     const work=studyWork(rows,selected,types),jobs=work.filter(t=>t.audio).map(t=>t.row);
-    const textCount=work.filter(t=>t.text && !t.row.analysis).length;
+    const textCount=work.filter(t=>t.text && (!t.row.analysis||t.row.analysis.incomplete)).length;
     const cached=rows.filter(r=>selected.has(r.index)&&(!types.audio||r.status==='ready')&&(!types.text||r.textReady)).length;
-    const newJobs=jobs.filter(r=>r.status!=='verify'), verify=jobs.length-newJobs.length;
+    const newJobs=jobs.filter(r=>!['verify','mismatch'].includes(r.status)), verify=jobs.length-newJobs.length;
     const estimate=rs=>estimateWeeklyBatch(rs.map(r=>({paragraph:r.p,audio:true,focus:false})),config);
     const audio=estimate(newJobs), asr=estimate(jobs);
     let price='';
@@ -63,7 +64,7 @@ export function offlinePanel({app,episode,pos,focus,save,inspect,generate,analys
         price=' · 语音估价（旁白与转写）'+asr.symbol+amounts.join('–');
       } else price=' · 语音按接入点计费';
     }
-    $('#offline-choice',app).textContent=(!types.audio&&!types.text)?'请选择要准备的内容。':`已选 ${selected.size} 段 · 待准备 ${work.length} 份`+price+(textCount?' · 文本解析另计（'+textCount+' 段）':'');
+    $('#offline-choice',app).textContent=(!types.audio&&!types.text&&!types.clips)?'请选择要准备的内容。':`已选 ${selected.size} 段 · 待准备 ${work.length} 份`+price+(textCount?' · 文本解析另计（'+textCount+' 段）':'');
     $('#offline-start',app).textContent=cached&&work.length?'继续准备剩余内容':'准备所选段落';
     $('#offline-start',app).disabled=!work.length || busy();
   }
@@ -75,7 +76,7 @@ export function offlinePanel({app,episode,pos,focus,save,inspect,generate,analys
       <p role="status" class="weekly-note">${esc(notice)}</p>
       ${!scanned?'<button class="btn-text" id="offline-recheck">重新检查</button>':`<fieldset class="study-types"><legend>准备内容</legend>
       <label><input type="checkbox" data-type="audio" ${types.audio?'checked':''}><span><b>段落旁白</b><small>英文原文录音，支持离线精听</small></span></label>
-      <label><input type="checkbox" data-type="text" ${types.text?'checked':''}><span><b>文章解析</b><small>逐句中英对照、重点词、音标、释义和双语例句${native?'；词句发音在手机上生成':''}</small></span></label></fieldset><div class="offline-tools">
+      <label><input type="checkbox" data-type="text" ${types.text?'checked':''}><span><b>文章解析</b><small>逐句中英对照、重点词、音标、释义和双语例句${native?'；词句发音在手机上生成':''}</small></span></label>${native?`<label><input type="checkbox" data-type="clips" ${types.clips?'checked':''}><span>本机词句发音</span></label>`:''}</fieldset><div class="offline-tools">
       <button class="btn-text" data-select="current">当前段</button><button class="btn-text" data-select="next">从当前段起 5 段</button></div>
       <div class="offline-choice"><p class="weekly-note" id="offline-choice"></p>
       <button class="btn btn-pri" id="offline-start">准备所选段落</button>
@@ -90,6 +91,7 @@ export function offlinePanel({app,episode,pos,focus,save,inspect,generate,analys
       el.onclick=()=>{selected.clear(); for(const r of rows) if(el.dataset.select==='all' || el.dataset.select==='current' && r.index===pos.index || el.dataset.select==='next' && r.index>=pos.index && r.index<pos.index+5) selected.add(r.index);
         remember();draw();};
     }
+    for(const el of app.querySelectorAll('[data-regenerate]'))el.onclick=async()=>{const r=rows[+el.dataset.regenerate];if(!window.confirm('为'+listId(r.index)+'重新付费生成旁白？'))return;phase='running';draw();try{await generate(r.p,r.id,true);delete failures[r.id]}catch(e){failures[r.id]=e.message}finally{phase='idle';await open()}};
     for(const el of app.querySelectorAll('[data-listen]')) el.onclick=()=>{visible=false;jump(Number(el.dataset.listen));};
     for(const el of app.querySelectorAll('[data-pick]')) el.onchange=()=>{const i=Number(el.dataset.pick);
       if(el.checked)selected.add(i);else selected.delete(i);remember();updateChoice();};
@@ -108,9 +110,9 @@ export function offlinePanel({app,episode,pos,focus,save,inspect,generate,analys
         for(const task of studyWork(rows,selected,types)){
           const r=task.row;
           if(paused || !active())break;
-          if(task.text){
+          if(task.text||task.clips){
             notice='正在准备'+listId(r.index)+'解析和词句发音…';draw();
-            try{await prepareStudy(r,analyse,clipFiles,()=>active()&&!paused);delete textErrors[r.id];}
+            try{await prepareStudy(r,analyse,clipFiles,()=>active()&&!paused,types);delete textErrors[r.id];}
             catch(e){textErrors[r.id]=e.message||'解析准备失败';notice=listId(r.index)+'：'+textErrors[r.id];stopped=true;}
             mirror(r.id,await studyState(r.id,clipFiles));save();
             if(stopped||paused||!active())break;

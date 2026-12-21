@@ -1,6 +1,6 @@
 import { toast } from './ui.js';
 const key = 'locue-reading-usage-v1';
-export const metrics = {analysis:'文章解析',focus:'段落重点',lesson:'词组练习',explanation:'详细讲解与追问',narration:'旁白生成',verify:'旁白转写核对',speak:'即时朗读',dictate:'语音输入'};
+export const metrics = {feedback:'表达反馈',analysis:'文章解析',focus:'段落重点',lesson:'词组练习',explanation:'详细讲解与追问',narration:'旁白生成',verify:'旁白转写核对',speak:'即时朗读',dictate:'语音输入'};
 const day = date => [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
 const load = () => JSON.parse(localStorage.getItem(key) || '{"days":{},"limit":0}');
 const sum = values => Object.values(values || {}).reduce((a,b)=>a+b,0);

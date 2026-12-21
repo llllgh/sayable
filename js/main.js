@@ -55,13 +55,13 @@ async function renderRoute() {
     return renderRoute();
   }
   if (route.startsWith('read/')) {
-    const article = await articleById(route.slice(5));
+    const article = await articleById(route.slice(5).split('/')[0]);
     if (!active()) return;
     if (article && !article.archived) {
       await editArticle(article.id, {opened: Date.now()});
       if (!active()) return;
       app.dataset.route = 'weekly';
-      return viewWeeklyReading(app, article);
+      return viewWeeklyReading(app, article,route.endsWith('/review'),route.split('/').slice(2));
     }
   }
   history.replaceState(null, '', '#home');

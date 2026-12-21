@@ -1,7 +1,7 @@
 import { esc } from './ui.js';
 import { startQuestionDictation } from './speech.js';
 import { bindQuestionVoice } from './question-dictation.js';
-import { checkedExplanation, maxQuestion, maxTurns, wantsExplanationRevision } from './weekly-explanation.js';
+import { saveEntry,checkedExplanation, maxQuestion, maxTurns, wantsExplanationRevision } from './weekly-explanation.js';
 
 // Display both earlier Markdown-like replies and newer plain text without interpreting HTML.
 export function prose(value) {
@@ -30,7 +30,7 @@ export function prose(value) {
 }
 
 // The persisted entry and the follow-up conversation are deliberately separate.
-export function mountExplanation(panel, { id, quote, sentence, records, views, save, send, busy, showError, embedded=false }) {
+export function mountExplanation(panel, { id, quote, sentence, context, gloss, onRevision, records, views, save, send, busy, showError, embedded=false }) {
   const view = views.get(id) || { open:false, draft:'', error:null };
   views.set(id, view);
   if(embedded)view.open=true;
@@ -43,19 +43,21 @@ export function mountExplanation(panel, { id, quote, sentence, records, views, s
       </button>
       <div id="weekly-detail-body" ${view.open ? '' : 'hidden'}>
         ${entry ? `
-          <div class="weekly-detail-text" aria-label="已保存的详细讲解">${prose(entry.text)}</div>
+          <div class="weekly-detail-text" aria-label="已保存的详细讲解">${prose(entry.text.split('\n')[0])}${entry.text.includes('\n')?'<details><summary>展开讲解</summary>'+prose(entry.text.split('\n').slice(1).join('\n'))+'</details>':''}</div>
           ${entry.history.length ? `<details class="weekly-detail-history" ${view.historyOpen?'open':''}>
             <summary>追问记录 · ${entry.history.length}</summary>
             ${entry.history.map(turn => `<div class="detail-turn"><p class="detail-question">${esc(turn.question)}</p><div class="weekly-detail-text">${prose(turn.answer)}</div></div>`).join('')}
           </details>` : ''}
-          <form class="weekly-detail-form">
-            <label for="weekly-detail-question">继续追问</label>
+          ${view.proposal?`<section class="revision-preview"><h4>确认更新短释义</h4><p>原：${esc(entry.revision?.meaning||gloss||'未保存')}</p><p>新：${esc(view.proposal.reply.meaning)}</p><blockquote>${esc(view.proposal.reply.evidence)}</blockquote><button class="btn btn-pri" data-confirm-revision>采用新版</button><button class="btn-text" data-drop-revision>保留旧版</button></section>`:''}
+          <form class="weekly-detail-form" ${view.proposal?'hidden':''}>
+            <label for="weekly-detail-question">继续追问 · 仅发送本段和最近问答</label>
             <textarea id="weekly-detail-question" rows="2" maxlength="${maxQuestion}" placeholder="例如：这里为什么不用 the？" ${pending?'disabled':''}>${esc(view.draft)}</textarea>
             <div class="weekly-actions">
               <button type="button" data-dictate aria-pressed="false" class="btn-text" ${pending?'disabled':''}>语音输入</button>
               <button type="submit" class="btn btn-pri" ${pending?'disabled':''}>发送</button>
             </div>
             <p data-voice-status class="weekly-note" role="status"></p>
+            ${entry.revision?'<button type="button" data-undo class="btn-text">撤销上次修订</button>':''}
             ${entry.history.length ? `<button type="button" data-revise class="btn-text revise-entry" ${pending?'disabled':''}>将追问内容更新到释义</button>` : ''}
           </form>` : !pending && view.error ? '<button type="button" data-retry class="btn btn-ghost">重试生成</button>' : ''}
         <p id="weekly-detail-status" class="weekly-note" role="status">${esc(pending ? view.waiting || '正在生成…' : view.notice || '')}</p>
@@ -66,9 +68,16 @@ export function mountExplanation(panel, { id, quote, sentence, records, views, s
       else render();
     };
     if (view.open && !pending && view.error) showError(view.error);
-    const history = panel.querySelector('details');
+    const history = panel.querySelector('.weekly-detail-history');
     if (history) history.ontoggle = () => { if (history.isConnected) view.historyOpen = history.open; };
     panel.querySelector('[data-retry]')?.addEventListener('click', () => void run('explain'));
+    panel.querySelector('[data-confirm-revision]')?.addEventListener('click',()=>{
+      const {reply,before}=view.proposal;
+      const next={text:reply.text,history:before.history,revision:{...reply,version:(before.revision?.version||0)+1},previous:{revision:before.revision||null,text:before.text}};
+      try{if(!saveEntry(records,id,before,next,save))throw Error('释义已变化，请重新检查。');view.draft='';view.proposal=null;view.notice='已采用新版';onRevision?.()}catch(e){view.error=e}render()
+    });
+    panel.querySelector('[data-drop-revision]')?.addEventListener('click',()=>{view.proposal=null;render()});
+    panel.querySelector('[data-undo]')?.addEventListener('click',()=>{const prev=records[id];records[id]={...prev,...prev.previous,previous:null};if(!save())records[id]=prev;else onRevision?.();render()});
     panel.querySelector('[data-revise]')?.addEventListener('click', () => void run('revise',view.draft.trim()));
     const form = panel.querySelector('form'), field = form?.querySelector('textarea');
     if (form && field) {
@@ -93,16 +102,15 @@ export function mountExplanation(panel, { id, quote, sentence, records, views, s
     view.waiting = { explain:'正在生成详细讲解…', ask:'正在回答…', revise:'正在更新释义…' }[mode];
     render();
     try {
-      const {text} = checkedExplanation(await send({ mode, quote, sentence, current:before?.text,
-        question, history:(before?.history || []).slice(-maxTurns) }));
-      records[id] = mode === 'ask'
+      const input={...context,mode,quote,sentence,current:before?.text,question,history:(before?.history||[]).slice(-maxTurns)};
+      const reply=checkedExplanation(await send(input),input),{text}=reply;
+      if(records[id]!==before)return;
+      if(mode==='revise'){if(panel.isConnected)view.proposal={before,reply};return}
+      const next = mode === 'ask'
         ? { ...before, history:[...before.history,{question, answer:text}] }
-        : { text, history:before?.history || [] };
-      if (!save()) {
-        if (before) records[id] = before;
-        else delete records[id];
-        throw Error('本机未能保存，原有释义未更改。请检查存储空间后重试。');
-      }
+        : {text,history:before?.history||[]};
+      if(!saveEntry(records,id,before,next,save))return;
+
       view.draft = '';
       view.historyOpen = mode === 'ask';
       view.notice = mode === 'revise' ? '已更新并保存释义' : '';
