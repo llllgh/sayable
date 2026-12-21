@@ -1,6 +1,6 @@
 # Locue
 
-离线优先的个人英语表达训练器。Android MVP 使用 Capacitor 原生外壳，学习数据写入应用沙箱内的 SQLite，API Key 写入 Android Keystore。
+Locue 是个人英语学习应用。当前开发中的 Android 书架围绕一篇文章练听、说、读、写，原文、笔记和已准备的音频保存在本机。
 
 品牌采用湖蓝浅色界面与墨青薄荷双引号图标。为保证已安装版本可以覆盖升级，
 Android 包名、数据库名和安全存储前缀保持原值；显示名称统一为 Locue。
@@ -11,81 +11,20 @@ Android 包名、数据库名和安全存储前缀保持原值；显示名称统
 
 当前公开版本：[Locue Android v0.4.14](https://github.com/llllgh/sayable/releases/tag/v0.4.14)，versionCode 27。所有更早的 APK 已撤回，请覆盖升级。
 
-从「今天 → 继续精读」导入英文或双语文章。可以直接读全文，也可以先看整篇准备的预计总价，再生成旁白并逐句精听。
-可直接[下载已签名 APK](https://github.com/llllgh/sayable/releases/download/v0.4.14/app-release.apk)覆盖升级，沿用已保存的凭据和学习记录。
+可直接[下载已签名 APK](https://github.com/llllgh/sayable/releases/download/v0.4.14/app-release.apk)覆盖升级，沿用正式版已保存的凭据和学习记录。
 
-在「设置 → 模型与语音配置 → 每周精读」可分别填写精读辅导和旁白的模型 ID 或接入点 ID。留空会使用输入框显示的模型，账号仍须有调用权限。可以逐项测试；精读辅导会用固定短句试做提取重点，并区分连接失败和返回内容不可用。测试不会保存配置。
+## 当前工作区：精读书架（尚未发布）
 
-本地已签名的 APK：
+- 打开书架，粘贴英文或双语原文，或导入 TXT、Markdown。没有现成文章时可以点「试读样文」。系统分享需要正文，只有网址时会引导粘贴。
+- 分段或全文都可以划选词组。点「查选词」看释义、详细讲解和练习；关闭抽屉便可接着读。详细讲解支持追问，点「将追问内容更新到释义」才会用新内容覆盖原释义。
+- 在「精听」里可以听当前段、切换单句或循环播放。暂停后继续会从原处播放；「从头重听」回到当前段或句的开头。未准备的旁白会先提示计费。离线准备的语音估价只包含旁白和转写，文本解析另计。
+- 打开「用自己的话复述」点「开始说」，看实时转写，结束后可改字。词组的「自己造句」另行保存。稍后从「本篇学过」回看词组、详解、填空结果、例句和复述，可直接跳回原段。到末段明确点「完成本次学习」才算学完。
+- 在「我的 → 模型与语音配置」可以更换服务。精读导师默认 Gemini（`gemini-4-neon`），也可选方舟。两个地区都可以选 Gemini，设备仍须能访问 Google API。云端语音输入使用所选地区的语音 Key 和麦克风权限；选择系统语音时，识别能力取决于设备。各项可单独测试，测试不会自动保存配置。
+- 书架「管理」可以改名、归档或管理下载。清理媒体保留笔记；永久删除整篇需要再次确认。
 
-`android/app/build/outputs/apk/release/app-release.apk`
+Android 精读原文和段落解析保存在应用 WebView 的 IndexedDB；进度、草稿、释义和追问历史保存在本机 WebView 存储。下载的旁白和词句发音在应用私有目录，API Key 通过 Android 安全存储保存。Web 开发版的旁白在本机项目的 `.locue-weekly/`。**当前书架没有学习记录的导出或云备份入口**，卸载或清除应用数据前请留意。独立测试包与正式版分别保存数据。
 
-通过 USB 安装：
-
-```bash
-adb install -r android/app/build/outputs/apk/release/app-release.apk
-```
-
-也可以把 APK 发送到手机后直接打开。Android 可能要求允许当前文件管理器“安装未知应用”。
-如果此前安装过 Debug APK，需要先卸载；Debug 与 Release 的签名不同，不能互相覆盖。
-
-首次打开时选择“中国大陆 / 海外”，并分别填写空白的模型 API Key 和语音 API Key。应用会验证文本模型、ASR 鉴权和 TTS，全部成功后才保存凭证并进入主界面。协议、公共 Base URL 和公共模型名由区域 Profile 管理，不会从本机构建环境读取私人接入参数。高级自定义配置默认折叠，其中的用户输入框在首次启动时为空。
-
-应用支持 Chat Completions、Responses API、Anthropic Messages 和 Google Gemini 原生协议。需要使用自定义服务时，在「模型与语音配置」把文本服务设为「自定义接入点」，再填写接入点详情。
-
-Google 原生协议从 0.4.7 / versionCode 20 开始提供。海外的 Google Gemini 默认配置已切换至原生接口；高级配置中也可选择：
-
-- 协议：`Google Gemini`
-- Base URL：`https://generativelanguage.googleapis.com/v1beta`
-- 模型名：填写 Google AI Studio 中当前可用的模型标识，无需附加请求路径
-- API Key：Google AI Studio 创建的 Gemini API Key
-
-应用自动拼接 `models/{模型名}:generateContent`，通过请求头传递 Key。使用中转服务时，协议、地址、模型名和 Key 必须与该服务匹配；OpenAI 兼容中转继续选择 Chat Completions。
-
-0.4.7 的 221 项自动化测试、配置保存/刷新恢复，以及中转和 Google 原厂直连的 Gemini 原生协议词汇回归已通过。Android 16 模拟器已从 0.4.4 覆盖升级到 0.4.7，验证旧数据保留、原厂自检、导入选词、理解学习闭环和冷启动后的草稿/安全凭据恢复。实体设备及完整主动产出交互仍待验收，具体范围见 `docs/PRD.md` 第 11.6 节。
-
-## 表达问题档案与针对性练习
-
-从“表达库 → 表达问题档案”进入。模型首答中有证据的反馈按“语法与句式、用词准确、固定搭配、表达精简、目标表达调用”归类；同类至少出现在两次不同练习中才列为重复反馈。可以展开原题和答案，确认、修改归类或忽略。旧反馈没有可靠分类时不会猜测语言错误。
-
-确认至少两次不同练习的证据后，点击“开始针对性练习”，使用相关表达或词汇完成新的场景句子。原题保持原样，任务和草稿可以续做；重答仅结算一次，只查看答案不计为完成，完成次数不代表问题已解决。今天页面也提供档案或未完成任务的紧凑入口。
-
-0.4.8 的 237 项自动化、类型检查、生产构建、真实 Gemini 中转模型闭环及隔离浏览器交互已通过。Google 原厂本轮受地区限制，Android 升级、语音和软键盘交互尚待设备验收。完整范围见 `docs/PRD.md` 第 11.8 节。
-
-显式运行真实模型回归（使用本地 `.env`，不打印凭据）：
-
-```bash
-LOCUE_PROBLEMS_LIVE=1 LOCUE_PROBLEMS_PROVIDER=relay npx vitest run scripts/problems-cloud.test.ts
-```
-
-## 语音模式
-
-- 系统语音：无需凭证，朗读使用 Android TTS；语音输入不可用时聚焦输入框，由系统输入法提供语音输入。
-- 云端增强：首启时填写独立的语音 API Key，使用当前区域 Profile 的流式 ASR 和自然语音 TTS；后续可在设置页更换。
-- 云端语音失败、离线或未配置时，朗读自动回退到系统 TTS；录音原始数据不写入数据库或备份。
-- 语音输入只提供可编辑转写，不把文本匹配、语速或停顿启发式包装成口语能力评分。
-
-## Android 权限
-
-在设置页开启召回通知后：
-
-1. 允许通知。
-2. 点击“精确提醒权限”，允许精确闹钟。
-3. 点击“电池优化白名单”，允许后台提醒。
-4. 国产 ROM 还需在系统设置里允许自启动。
-
-设置页的“发送测试通知”可立即检查通知和快捷回复。正式通知只在存在到期条目时排程，答案在下次打开应用时判卷。长按桌面图标可使用“快速记录”快捷入口；其他 App 分享文本时可选择“存入 Locue”。
-
-## 数据与隐私
-
-- 学习数据：原生 SQLite；Web 版使用 IndexedDB。
-- 模型与语音 API Key：按区域分别写入 Android Keystore，不进入 SQLite、Capacitor 日志、备份或 APK。
-- 模型与云端语音请求：从设备直接发送到当前区域 Profile 的服务。
-- 自动备份：每天一次，应用私有目录保留最近 7 份。
-- 手动备份：设置 → 导出 JSON，只包含学习数据。导入旧备份也会保留本机的模型地址、API Key 和提醒设置。
-- 系统云备份：关闭，避免 SQLite 和安全配置进入 Android 云备份。
-
-卸载应用会删除 SQLite 和私有自动备份。需要重装前应先导出 JSON。
+旧版的「今天」、表达库和召回提醒不在当前书架导航中。正式版原有的说明保存在 Git 标签 `v0.4.14`。
 
 ## 本地开发
 
@@ -98,8 +37,8 @@ LOCUE_PROBLEMS_LIVE=1 LOCUE_PROBLEMS_PROVIDER=relay npx vitest run scripts/probl
 - Android Platform Tools
 
 ```bash
-npm install
-cp .env.example .env
+npm ci
+cp -n .env.example .env
 npm run dev
 npm test
 npm run check
@@ -133,15 +72,12 @@ npm test
 npm run check
 cd android
 JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
-  ./gradlew testDebugUnitTest lintDebug
+  ./gradlew lintDebug
 ```
 
 工程与产品文档：
 
-- [`docs/PRD.md`](docs/PRD.md)：产品需求、完整功能路线、完成状态与当前实施起点
-- [`docs/ENGINEERING.md`](docs/ENGINEERING.md)：工程架构、数据和平台约束
-- [`docs/MVP-TODO.md`](docs/MVP-TODO.md)：早期 Android MVP 实施记录，仅作历史参考
-
-提示词质量基线需要把 [`eval/cases.jsonl`](eval/cases.jsonl) 中的占位样例替换为 20 至 30 条真实语料后再建立，避免用合成样例制造虚假的质量结论。
-
-即兴口语技术探索的独立工具见 [`eval/cold-start-speaking/README.md`](eval/cold-start-speaking/README.md)。它用于对照原始错误保留、ASR 参数和归档门禁，不修改应用学习记录；产品范围与未验收条件见 PRD 11.10。
+- [当前产品需求与发布前待修项](docs/PRD.md)
+- [数据、模型、平台与本地产物约定](docs/ENGINEERING.md)
+- [精读导师对照脚本](eval/weekly-tutor-comparison.mjs)：使用合成文章与真实模型接口，结果不提交到 Git。
+- [即兴口语独立实验工具](eval/cold-start-speaking/README.md)：评估 ASR 是否保留原始错误，不修改应用学习记录。

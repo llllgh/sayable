@@ -1,17 +1,46 @@
-node_modules/
-.DS_Store
+# Local credentials and Android signing
 .env
 .env.*
 !.env.example
-.trae-html-share-packages/
-docs/branding/
-docs/reviews/
-.locue-weekly/
-/docs/sample.txt
-www/
-coverage/
-android/.gradle/
-android/local.properties
-android/app/build/
+*.pem
+*.key
+*.der
+*.mobileprovision
+google-services.json
+service-account*.json
 *.jks
 *.keystore
+*.p12
+*.pfx
+android/local.properties
+
+# Dependencies, builds and test caches
+node_modules/
+www/
+coverage/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+android/.gradle/
+android/app/build/
+
+# Private reading material and locally generated media
+.locue-weekly/
+/docs/sample.txt
+
+# Disposable walkthroughs, screenshots and test exports
+/artifacts/
+/.screenshots/
+/screenshots/
+/test-results/
+/playwright-report/
+# docs contains only maintained product and engineering documents.
+/docs/*
+!/docs/PRD.md
+!/docs/ENGINEERING.md
+*.apk
+*.aab
+*.log
+.DS_Store
+.trae-html-share-packages/

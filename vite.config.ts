@@ -17,6 +17,7 @@ export default defineConfig(({ command, mode }) => {
         deny: [
           '.env', '.env.*', '*.{crt,pem,keystore,jks,p12,pfx}', '**/.git/**',
           '**/.locue-weekly/**', '**/docs/reviews/**', '**/docs/branding/**',
+          '**/artifacts/**', '**/.screenshots/**', '**/screenshots/**', '**/test-results/**', '**/playwright-report/**',
         ],
       },
     },
