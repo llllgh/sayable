@@ -127,6 +127,22 @@ public class WeeklyVoicePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void inspectNarration(PluginCall call) {
+        String id = call.getString("id", "");
+        if (!id.matches("[a-f0-9]{64}")) { call.reject("无效的段落"); return; }
+        File wav = new File(new File(getContext().getFilesDir(),"weekly-reading"), id+".wav");
+        JSObject out = new JSObject().put("valid",false);
+        if (!wav.isFile()) { call.resolve(out); return; }
+        try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(wav,"r")) {
+            long size = file.length();
+            if (size >= 44 && size <= MAX_WAV_BYTES && file.readInt()==0x52494646
+                && Integer.toUnsignedLong(Integer.reverseBytes(file.readInt()))+8 == size && file.readInt()==0x57415645)
+                out.put("valid",true).put("size",size).put("uri",android.net.Uri.fromFile(wav).toString());
+            call.resolve(out);
+        } catch (IOException e) { call.reject("无法检查本机旁白"); }
+    }
+
+    @PluginMethod
     public void downloadNarration(PluginCall call) {
         String id = call.getString("id", "");
         HttpUrl url = HttpUrl.parse(call.getString("url", ""));
@@ -150,7 +166,7 @@ public class WeeklyVoicePlugin extends Plugin {
                     if (reply.body().contentLength() > MAX_WAV_BYTES) throw new IOException();
                     File directory = new File(getContext().getFilesDir(), "weekly-reading");
                     if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException();
-                    target = new File(directory, id + ".wav");
+                    target = File.createTempFile("download-", ".part", getContext().getCacheDir());
                     try (FileOutputStream file = new FileOutputStream(target)) {
                         byte[] header = reply.body().source().readByteArray(12);
                         if (header[0] != 'R' || header[1] != 'I' || header[2] != 'F' || header[3] != 'F'
@@ -164,7 +180,9 @@ public class WeeklyVoicePlugin extends Plugin {
                             file.write(bytes, 0, read);
                         }
                     }
-                    call.resolve(new JSObject().put("uri", android.net.Uri.fromFile(target).toString()));
+                    File dest = new File(directory,id+".wav");
+                    if (!target.renameTo(dest)) throw new IOException();
+                    call.resolve(new JSObject().put("uri", android.net.Uri.fromFile(dest).toString()));
                 } catch (Exception error) {
                     if (target != null) target.delete();
                     call.reject("旁白下载或音频解码失败，请重试");

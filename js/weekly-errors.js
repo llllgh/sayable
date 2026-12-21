@@ -1,16 +1,20 @@
 export function weeklyFailure(stage, settings, { status, reason } = {}) {
-  const ark = ['narration', 'focus', 'lesson'].includes(stage);
-  const service = ark ? settings.provider.label : stage === 'verify' ? '语音转写' : 'TTS 3.0';
-  const step = { narration: '生成旁白', focus: '提取重点', lesson: '生成词组练习', verify: '核对旁白', speak: '朗读' }[stage];
-  const keyField = ark ? 'ark' : 'speech';
+  const ark = ['narration', 'focus', 'lesson','analysis','explanation'].includes(stage);
+  const gemini = ark && stage !== 'narration' && settings.tutorProvider === 'gemini';
+  const service = gemini ? 'Google Gemini' : ark ? settings.provider.label : stage === 'verify' ? '语音转写' : 'TTS 3.0';
+  const step = { narration: '生成旁白', analysis:'准备文章解析', focus: '提取重点', lesson: '生成词组练习', explanation:'生成详细讲解', verify: '核对旁白', speak: '朗读' }[stage];
+  const keyField = gemini ? 'gemini' : ark ? 'ark' : 'speech';
   const modelField = stage === 'narration' ? 'model' : 'tutor-model';
-  const keyName = ark ? '方舟 API Key' : '语音 API Key';
+  const keyName = gemini ? 'Gemini API Key' : ark ? '方舟 API Key' : '语音 API Key';
   const model = stage === 'narration' ? settings.model : ark ? settings.textModel : '';
-  const region = settings.region === 'cn' ? '中国站' : '国际站';
+  const region = gemini ? 'Google AI Studio' : settings.region === 'cn' ? '中国站' : '国际站';
   const statusLabel = Number.isInteger(status) ? `（HTTP ${status}）` : '';
   let message, field;
 
-  if (reason === 'missing') {
+  if (reason === 'unsupported_region') {
+    message = 'Google Gemini 不支持当前网络位置。可以在精读导师中选择方舟。';
+    field = 'tutor-provider';
+  } else if (reason === 'missing') {
     message = `请填写${region}的${keyName}。`;
     field = keyField;
   } else if (status === 401) {
@@ -34,7 +38,7 @@ export function weeklyFailure(stage, settings, { status, reason } = {}) {
   } else if (ark && status === 400) {
     message = stage === 'narration'
       ? '请求未被接受。请确认填写的是当前地区的 Seed Audio 1.5 模型 ID 或接入点 ID。'
-      : '请求未被接受。请确认精读辅导模型是当前地区支持 Responses API 的方舟文本模型或接入点。';
+      : gemini ? '请确认当前网络地区和模型支持 Gemini API。' : '请求未被接受。请确认精读辅导模型是当前地区支持 Responses API 的方舟文本模型或接入点。';
     field = modelField;
   } else if (reason === 'response') {
     message = '服务已响应，但返回的内容无法使用，请重试。';

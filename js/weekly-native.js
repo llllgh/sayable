@@ -1,9 +1,15 @@
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { weeklyConfig } from './weekly-config.js';
+import { withAudioWrite } from './reading-space.js';
+import { trackReadingCall } from './reading-usage.js';
 import { alignWeeklyNarration, weeklyHash } from './weekly-source.js';
+import { checkedRecording, briefInstructions, checkedBriefs } from './weekly-offline-plan.js';
+import { analysisInstructions, checkedAnalysis } from './weekly-analysis.js';
 import { cleanWeeklyFocus, cleanWeeklyLesson, weeklyFocusInstructions, weeklyLessonInstructions } from './weekly-phrases.js';
 import { weeklyFailure } from './weekly-errors.js';
+import { geminiTutorAnswer, geminiTutorRequest } from './weekly-gemini.js';
+import { explanationInstructions, explanationInput, checkedExplanation } from './weekly-explanation.js';
 
 const voice = registerPlugin('WeeklyVoice');
 const directory = Directory.Data;
@@ -12,8 +18,12 @@ const path = (id, ext) => `${weeklyNativeFolder}/${id}.${ext}`;
 
 async function config(stage) {
   const value = await weeklyConfig();
-  if (stage !== 'speak' && !value.arkApiKey) throw weeklyFailure(stage, value, { reason: 'missing' });
-  if (['narration', 'speak'].includes(stage) && !value.speechApiKey) {
+  const textStage = ['focus','lesson','analysis','explanation'].includes(stage);
+  if ((stage === 'narration' && !value.arkApiKey) ||
+      (textStage && !(value.tutorProvider === 'gemini' ? value.tutorApiKey : value.arkApiKey))) {
+    throw weeklyFailure(stage, value, { reason: 'missing' });
+  }
+  if (['narration','verify','speak'].includes(stage) && !value.speechApiKey) {
     throw weeklyFailure(stage === 'narration' ? 'verify' : 'speak', value, { reason: 'missing' });
   }
   return value;
@@ -34,14 +44,19 @@ function voiceFailure(error, stage, settings) {
   return status ? weeklyFailure(stage, settings, { status: Number(status) }) : error;
 }
 
+export async function inspectWeeklyAudio(id) {
+  const file=await voice.inspectNarration({id});
+  let meta;
+  if(file.valid) {
+    try { meta=JSON.parse((await Filesystem.readFile({path:path(id,'json'),directory,encoding:Encoding.UTF8})).data); }
+    catch(e) { if(!(e instanceof SyntaxError) && e.code!=='OS-PLUG-FILE-0008' && !/not exist|not found|no such/i.test(e.message)) throw e; }
+  }
+  const result=checkedRecording(id,file,meta);
+  if(result.meta) result.meta.audioUrl=Capacitor.convertFileSrc(file.uri);
+  return result;
+}
 export async function nativeWeeklyAudioMeta(id) {
-  try {
-    const [file, { uri }] = await Promise.all([
-      Filesystem.readFile({ path: path(id, 'json'), directory, encoding: Encoding.UTF8 }),
-      Filesystem.stat({ path: path(id, 'wav'), directory }),
-    ]);
-    return { ...JSON.parse(file.data), audioUrl: Capacitor.convertFileSrc(uri) };
-  } catch { return null; }
+  return (await inspectWeeklyAudio(id)).meta || null;
 }
 
 function* strings(value) {
@@ -80,6 +95,10 @@ async function generateNarration(settings, id, text) {
     output_format: 'wav', audio_config: { sample_rate: 44100 },
   }, 150_000);
   const url = audioLink(payload);
+  // Timings left by a WAV-only cleanup belong to the previous performance.
+  // Invalidate them only once a replacement is available, before its download.
+  const timingPath = {path:path(id,'json'), directory};
+  if (await Filesystem.stat(timingPath).catch(() => null)) await Filesystem.deleteFile(timingPath);
   return voice.downloadNarration({ id, url }).catch(error => {
     const kind = error?.message?.includes('下载失败') ? 'audio-download' : 'audio-file';
     throw Object.assign(new Error('旁白下载或文件校验失败，请重试。'), { kind });
@@ -94,25 +113,32 @@ async function readNarrationWave(audioUrl) {
   return wave;
 }
 
-export async function probeWeeklyNarration(settings) {
+export const probeWeeklyNarration = settings => withAudioWrite(() => probeNarration(settings));
+async function probeNarration(settings) {
   const id = await weeklyHash(crypto.randomUUID());
   try {
-    const { uri } = await generateNarration(settings, id, 'This is a short reading test.');
-    await readNarrationWave(Capacitor.convertFileSrc(uri)).catch(() => {
-      throw Object.assign(new Error('设备未能读取旁白音频'), { kind: 'audio-decode' });
+    await trackReadingCall('narration','test',async()=>{
+      const { uri } = await generateNarration(settings, id, 'This is a short reading test.');
+      await readNarrationWave(Capacitor.convertFileSrc(uri)).catch(() => {
+        throw Object.assign(new Error('设备未能读取旁白音频'), { kind: 'audio-decode' });
+      });
     });
   } finally {
     await Filesystem.deleteFile({ path: path(id, 'wav'), directory }).catch(() => {});
   }
 }
 
-export async function nativeWeeklyNarration({ text, sentences }) {
+export const nativeWeeklyNarration = input => withAudioWrite(() => saveNarration(input));
+async function saveNarration({ text, sentences }) {
   if (!text || text.length > 1200 || text.split(/\s+/).length > 115) throw new Error('请把段落拆短');
   const id = await weeklyHash(text);
-  const cached = await nativeWeeklyAudioMeta(id);
-  if (cached) return cached;
-  const settings = await config('narration');
-  const { uri } = await generateNarration(settings, id, text);
+  const cached = await inspectWeeklyAudio(id);
+  if (cached.meta) return cached.meta;
+  const settings = await config(cached.status==='verify'?'verify':'narration');
+  if (cached.status !== 'verify') await trackReadingCall('narration','learning',()=>generateNarration(settings,id,text));
+  const file = cached.status === 'verify' ? cached : await voice.inspectNarration({id});
+  if (!file.uri) throw Error('旁白下载不完整，不能离线播放。');
+  const {uri}=file;
   const audioUrl = Capacitor.convertFileSrc(uri);
   try {
     const wave = await readNarrationWave(audioUrl);
@@ -121,30 +147,49 @@ export async function nativeWeeklyNarration({ text, sentences }) {
       const data = wave.getChannelData(channel);
       for (let i = 0; i < data.length; i++) samples[i] += data[i] / wave.numberOfChannels;
     }
-    const result = await voice.verifyNarration({ apiKey: settings.speechApiKey, region: settings.region, pcm: pcm16(samples) })
-      .catch(error => { throw voiceFailure(error, 'verify', settings); });
-    const cuts = alignWeeklyNarration({ text, sentences, duration: wave.duration, result });
-    const meta = { id, duration: wave.duration, cuts };
+    const pcm = pcm16(samples);
+    const cuts=await trackReadingCall('verify','learning',async()=>{
+      const result=await voice.verifyNarration({apiKey:settings.speechApiKey,region:settings.region,pcm}).catch(error=>{throw voiceFailure(error,'verify',settings);});
+      return alignWeeklyNarration({text,sentences,duration:wave.duration,result});
+    });
+    const meta = { id, duration: wave.duration, cuts, bytes:file.size };
     await Filesystem.writeFile({ path: path(id, 'json'), directory, encoding: Encoding.UTF8, data: JSON.stringify(meta), recursive: true })
       .catch(() => { throw new Error('旁白未能保存到本机。请检查剩余存储空间，再重试。'); });
     return { ...meta, audioUrl };
   } catch (error) {
-    await Filesystem.deleteFile({ path: path(id, 'wav'), directory }).catch(() => {});
+    // A verifier/network/storage failure must not invalidate an already paid download.
+    if(error.code==='WEEKLY_NARRATION_MISMATCH' || error.name==='EncodingError' || error.message?.includes('超出旁白复核长度'))
+      await Filesystem.deleteFile({ path: path(id, 'wav'), directory }).catch(() => {});
     throw error;
   }
 }
 
 async function tutor(stage, instructions, input, settings) {
+  let answer;
+  if (settings.tutorProvider === 'gemini') {
+
+    const result = await CapacitorHttp.post(geminiTutorRequest(settings.textModel, settings.tutorApiKey, instructions, input))
+      .catch(() => { throw weeklyFailure(stage, settings, { reason: 'network' }); });
+    if (result.status < 200 || result.status >= 300) {
+      const err = result.data?.error;
+      const regionBlocked = result.status === 400 && err?.status === 'FAILED_PRECONDITION' &&
+        /location.*not supported/i.test(err.message || '');
+      throw weeklyFailure(stage, settings, {status:result.status, reason:regionBlocked ? 'unsupported_region' : undefined});
+    }
+    try { answer = geminiTutorAnswer(result.data); }
+    catch (e) { throw weeklyFailure(stage, settings, { reason:e.message }); }
+  } else {
   const payload = await arkPost(settings, stage, 'responses', {
-    model: settings.textModel, store: false, max_output_tokens: 700, thinking: { type: 'disabled' },
+    model: settings.textModel, store: false, max_output_tokens: ['analysis','explanation'].includes(stage) ? 2200 : 700, thinking: { type: 'disabled' },
     instructions, input,
   }, 25_000);
   if (payload?.status === 'incomplete') throw weeklyFailure(stage, settings, { reason: 'incomplete' });
   if (payload?.status !== 'completed' || !Array.isArray(payload.output)) {
     throw weeklyFailure(stage, settings, { reason: 'response' });
   }
-  const answer = payload.output.flatMap(x => Array.isArray(x?.content) ? x.content : [])
+  answer = payload.output.flatMap(x => Array.isArray(x?.content) ? x.content : [])
     .filter(x => x?.type === 'output_text' && typeof x.text === 'string').map(x => x.text).join('');
+  }
   let result;
   try { result = JSON.parse(answer.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); }
   catch { throw weeklyFailure(stage, settings, { reason: 'response' }); }
@@ -162,18 +207,35 @@ async function weeklyFocus(text, settings) {
 }
 
 export async function probeWeeklyText(settings) {
-  await weeklyFocus('The team had to make do with a small budget.', settings);
+  await trackReadingCall('focus','test',()=>weeklyFocus('The team had to make do with a small budget.', settings));
 }
 
 export async function nativeWeeklyFocus({ text }) {
-  return weeklyFocus(text, await config('focus'));
+  const s=await config('focus');return trackReadingCall('focus','learning',()=>weeklyFocus(text,s));
+}
+
+export async function nativeWeeklyBriefs(texts) {
+  const settings=await config('focus');
+  return trackReadingCall('focus','learning',async()=>checkedBriefs(await tutor('focus',briefInstructions,JSON.stringify(texts.map((text,i)=>({i,text}))),settings),texts.length));
+}
+export async function nativeWeeklyAnalysis(p) {
+  const settings=await config('analysis');
+  return trackReadingCall('analysis','learning',async()=>checkedAnalysis(await tutor('analysis',analysisInstructions,JSON.stringify(p.sentences),settings),p));
 }
 
 export async function nativeWeeklyLesson({ quote, sentence }) {
-  return cleanWeeklyLesson(await tutor('lesson', weeklyLessonInstructions, JSON.stringify({ quote, sentence }), await config('lesson')), quote, sentence);
+  const settings=await config('lesson');
+  return trackReadingCall('lesson','learning',async()=>cleanWeeklyLesson(await tutor('lesson', weeklyLessonInstructions, JSON.stringify({ quote, sentence }), settings), quote, sentence));
+}
+
+export async function nativeWeeklyExplanation(body) {
+  const input = explanationInput(body);
+  const settings=await config('explanation');
+  return trackReadingCall('explanation','learning',async()=>checkedExplanation(await tutor('explanation', explanationInstructions, JSON.stringify(input), settings)));
 }
 
 export async function nativeWeeklySpeak(text, signal, onAudio, settings) {
+  const purpose=settings?'test':'learning';
   settings ??= await config('speak');
   const id = crypto.randomUUID();
   const listener = await voice.addListener('chunk', event => {
@@ -183,8 +245,8 @@ export async function nativeWeeklySpeak(text, signal, onAudio, settings) {
   try {
     if (signal.aborted) return;
     signal.addEventListener('abort', stop, { once: true });
-    await voice.speak({ id, apiKey: settings.speechApiKey, region: settings.region, text })
-      .catch(error => { throw voiceFailure(error, 'speak', settings); });
+    await trackReadingCall('speak',purpose,()=>voice.speak({id,apiKey:settings.speechApiKey,region:settings.region,text})
+      .catch(error=>{throw voiceFailure(error,'speak',settings);}));
   } finally {
     signal.removeEventListener('abort', stop);
     await listener.remove();

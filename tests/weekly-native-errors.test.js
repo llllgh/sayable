@@ -6,7 +6,7 @@ const { post, config, speak } = vi.hoisted(() => ({
 vi.mock('@capacitor/core', () => ({
   Capacitor: { convertFileSrc: value => value },
   CapacitorHttp: { post },
-  registerPlugin: () => ({ speak, addListener: async () => ({ remove: async () => {} }) }),
+  registerPlugin: () => ({ speak, inspectNarration:async()=>({valid:false}), addListener: async () => ({ remove: async () => {} }) }),
 }));
 vi.mock('@capacitor/filesystem', () => ({
   Directory: { Data: 'Data' }, Encoding: { UTF8: 'utf8' },
@@ -35,6 +35,25 @@ beforeEach(() => {
 });
 
 describe('weekly reading configuration recovery', () => {
+  it('attributes Google location refusal to the tutor service rather than the model or key', async () => {
+    config.mockResolvedValue({...settings,tutorProvider:'gemini',tutorApiKey:'test-google'});
+    post.mockResolvedValue({status:400,data:{error:{status:'FAILED_PRECONDITION',message:'User location is not supported for the API use.'}}});
+    await expect(nativeWeeklyFocus(paragraph)).rejects.toMatchObject({field:'tutor-provider',kind:'unsupported_region',status:400});
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+  it('sends Gemini only its own key and ignores thought parts before validating the final JSON', async () => {
+    config.mockResolvedValue({...settings,tutorProvider:'gemini',tutorApiKey:'test-google',textModel:'gemini-4-neon',arkApiKey:'',speechApiKey:''});
+    post.mockResolvedValue({status:200,data:{candidates:[{finishReason:'STOP',content:{parts:[
+      {thought:true,text:'not output'},{text:'{"point":"已理解","phrases":[]}'}
+    ]}}]}});
+    await expect(nativeWeeklyFocus(paragraph)).resolves.toMatchObject({point:'已理解'});
+    expect(post.mock.calls[0][0]).toMatchObject({url:'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent',
+      disableRedirects:true,headers:{'x-goog-api-key':'test-google'}});
+    expect(post.mock.calls[0][0].headers).not.toHaveProperty('Authorization');
+    config.mockResolvedValue({...settings,tutorProvider:'gemini',tutorApiKey:''});
+    await expect(nativeWeeklyFocus(paragraph)).rejects.toMatchObject({field:'gemini',kind:'missing'});
+    expect(post).toHaveBeenCalledTimes(1);
+  });
   it('identifies the actual narration provider and key field without displaying the upstream body', async () => {
     post.mockResolvedValue({ status: 401, data: { error: { message: settings.arkApiKey } } });
     const result = nativeWeeklyNarration(paragraph);

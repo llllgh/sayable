@@ -5,6 +5,10 @@ import { spawnSync } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { cleanWeeklyFocus, cleanWeeklyLesson, isWeeklyPhrase, weeklyFocusInstructions, weeklyLessonInstructions } from '../js/weekly-phrases.js';
+import { briefInstructions, checkedBriefs } from '../js/weekly-offline-plan.js';
+import { analysisInstructions, checkedAnalysis } from '../js/weekly-analysis.js';
+import { weeklyGeminiModel, geminiTutorRequest, geminiTutorAnswer } from '../js/weekly-gemini.js';
+import { explanationInput, explanationInstructions, checkedExplanation } from '../js/weekly-explanation.js';
 
 const base = '/__weekly/';
 const ark = 'https://ark.ap-southeast.bytepluses.com/api/v3';
@@ -33,13 +37,13 @@ function input(body, max) {
   return text;
 }
 
-async function jsonBody(req) {
+async function jsonBody(req, maxBytes = 24_000) {
   if (req.headers['content-type'] !== 'application/json') throw fail(415, '请求格式不正确');
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 24_000) throw fail(413, '内容过长');
+    if (size > maxBytes) throw fail(413, '内容过长');
     chunks.push(chunk);
   }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) ?? {}; }
@@ -114,9 +118,17 @@ async function narration(text, sentences, env) {
 }
 
 async function tutor(instructions, input, env) {
+  if (env.WEEKLY_TUTOR_PROVIDER !== 'ark') {
+    if (!env.GEMINI_API_KEY) throw fail(503, '缺少本地 Gemini API Key');
+    const req = geminiTutorRequest(env.GEMINI_MODEL_ID || weeklyGeminiModel, env.GEMINI_API_KEY, instructions, input);
+    const response = await post(req.url, req.data, req.headers, req.readTimeout);
+    const payload = await response.json();
+    try { return JSON.parse(geminiTutorAnswer(payload)); }
+    catch { throw fail(502, 'Gemini 未返回可用的精读内容'); }
+  }
   if (!env.ARK_API_KEY || !env.ARK_MODEL_ID) throw fail(503, '缺少文章分析配置');
   const response = await post(`${ark}/responses`, {
-    model: env.ARK_MODEL_ID, store: false, max_output_tokens: 700, thinking: { type: 'disabled' },
+    model: env.ARK_MODEL_ID, store: false, max_output_tokens: [analysisInstructions, explanationInstructions].includes(instructions) ? 2200 : 700, thinking: { type: 'disabled' },
     instructions, input,
   }, { Authorization: `Bearer ${env.ARK_API_KEY}` }, 20_000);
   const payload = await response.json();
@@ -134,7 +146,11 @@ export function weeklyReadingLocal(root, env) {
     res.end(JSON.stringify(value));
   };
   const metadata = id => {
-    try { return JSON.parse(readFileSync(join(storage, `${id}.json`), 'utf8')); }
+    try {
+      const meta=JSON.parse(readFileSync(join(storage, `${id}.json`), 'utf8'));
+      const size=statSync(join(storage,`${id}.mp3`)).size;
+      return size && meta.id===id && meta.duration>0 && (!meta.bytes || meta.bytes===size) ? meta : null;
+    }
     catch { return null; }
   };
   return {
@@ -151,7 +167,7 @@ export function weeklyReadingLocal(root, env) {
         const path = req.url.slice(base.length);
         try {
           if (req.method === 'GET') {
-            if (path === 'pricing-models') return emit(res, { region: 'global', model: env.AUDIO_MODEL_ID, textModel: env.ARK_MODEL_ID });
+            if (path === 'pricing-models') return emit(res, { region: 'global', model: env.AUDIO_MODEL_ID, textModel: env.WEEKLY_TUTOR_PROVIDER === 'ark' ? env.ARK_MODEL_ID : env.GEMINI_MODEL_ID || weeklyGeminiModel });
             if (path === 'episode') {
               try { return emit(res, JSON.parse(readFileSync(join(storage, 'episode.json'), 'utf8'))); }
               catch (error) {
@@ -180,7 +196,24 @@ export function weeklyReadingLocal(root, env) {
             return await pipeline(createReadStream(file), res);
           }
           if (req.method !== 'POST') throw fail(405, '不支持的请求');
-          const body = await jsonBody(req);
+          const body = await jsonBody(req, path === 'explanation' ? 64_000 : undefined);
+          if (path === 'explanation') {
+            let input;
+            try { input = explanationInput(body); }
+            catch (error) { throw fail(400, error.message); }
+            const answer = await tutor(explanationInstructions, JSON.stringify(input), env);
+            try { return emit(res, checkedExplanation(answer)); }
+            catch (error) { throw fail(502, error.message); }
+          }
+          if(path==='analysis'){
+            const text=input(body,1200),s=body.sentences;
+            if(!Array.isArray(s)||!s.length||!s.every(x=>typeof x==='string'&&x.trim())||s.join(' ')!==text)throw fail(400,'段落与原文不符');
+            return emit(res,checkedAnalysis(await tutor(analysisInstructions,JSON.stringify(s),env),{text,sentences:s}));
+          }
+          if(path==='briefs') {
+            if(!Array.isArray(body.texts) || !body.texts.length || body.texts.length>4 || body.texts.some(t=>typeof t!=='string' || !t.trim() || t.length>1200)) throw fail(400,'无效段落');
+            return emit(res,checkedBriefs(await tutor(briefInstructions,JSON.stringify(body.texts.map((text,i)=>({i,text}))),env),body.texts.length));
+          }
           if (path === 'focus') {
             const text = input(body, 1200);
             return emit(res, cleanWeeklyFocus(await tutor(weeklyFocusInstructions, text, env), text));
@@ -215,7 +248,7 @@ export function weeklyReadingLocal(root, env) {
             pending.set(id, narration(text, body.sentences, env).then(({ audio, ...meta }) => {
               mkdirSync(storage, { recursive: true });
               writeFileSync(join(storage, `${id}.mp3`), audio);
-              const result = { id, ...meta };
+              const result = { id, ...meta, bytes:audio.length };
               writeFileSync(join(storage, `${id}.json`), JSON.stringify(result));
               return result;
             }).finally(() => pending.delete(id)));

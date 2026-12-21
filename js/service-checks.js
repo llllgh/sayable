@@ -4,7 +4,8 @@ export function serviceFailure(id, error, target) {
   const settings = id === 'text' ? target.text
     : id === 'weekly-text' || id === 'narration' ? target.weekly
     : target.speech;
-  const key = settings.keyField;
+  const key = id === 'weekly-text' ? settings.tutorKeyField || settings.keyField : settings.keyField;
+  const tutor = settings.tutorProvider === 'gemini' ? 'Gemini' : '方舟';
   const model = id === 'narration' ? 'model' : id === 'weekly-text' ? 'tutor-model'
     : id === 'text' && settings.providerMode === 'custom' ? 'text-model' : key;
   const region = target.region === 'cn' ? '中国大陆' : '海外';
@@ -13,6 +14,7 @@ export function serviceFailure(id, error, target) {
     field,
   });
   if (error?.kind === 'unsupported_region') {
+    if (id === 'weekly-text') return withStatus('Google Gemini 不支持当前网络位置。可以选择方舟精读导师。', 'tutor-provider');
     return withStatus('当前网络位置不受该服务支持。请检查网络，或选择其他文本服务。', 'provider');
   }
   if (status === 401 || (error?.kind === 'auth' && status !== 403)) {
@@ -31,10 +33,10 @@ export function serviceFailure(id, error, target) {
     return withStatus('连接失败或服务响应超时。请检查当前网络能否访问此服务，再重试。');
   }
   if (id === 'weekly-text' && error?.kind === 'incomplete') {
-    return withStatus('已连上方舟，但模型没有生成完整的精读结果。请重试。');
+    return withStatus('已连上' + tutor + '，但模型没有生成完整的精读结果。请重试。');
   }
   if (id === 'weekly-text' && error?.kind === 'response') {
-    return withStatus('已连上方舟，但模型返回的内容无法用于精读。请重试；若持续出现，请换用其他方舟文本模型。');
+    return withStatus('已连上' + tutor + '，但模型返回的内容无法用于精读。请重试；若持续出现，请更换辅导模型。');
   }
   if (error?.kind === 'audio-link') {
     return withStatus('方舟已响应，但没有返回可用的旁白链接。请确认接入点支持 Seed Audio 音频生成。', 'model');
@@ -61,7 +63,11 @@ export function validateServiceDraft(target, id, { modelOnly = false } = {}) {
     }
     if (!text.apiKey) return { field: 'text', message: '请填写此文本服务的 API Key。' };
   } else if (id === 'weekly-text' || id === 'narration') {
-    if (!modelOnly && !target.weekly.arkApiKey) return { field: target.weekly.keyField, message: '请填写当前地区的方舟 API Key。' };
+    if (!modelOnly) {
+      if (id === 'weekly-text' && target.weekly.tutorProvider === 'gemini') {
+        if (!target.weekly.tutorApiKey) return {field:target.weekly.tutorKeyField, message:'请填写 Gemini API Key。'};
+      } else if (!target.weekly.arkApiKey) return { field: target.weekly.keyField, message: '请填写当前地区的方舟 API Key。' };
+    }
     const narration = id === 'narration';
     if (!validArkModel(narration ? target.weekly.model : target.weekly.textModel)) {
       return {

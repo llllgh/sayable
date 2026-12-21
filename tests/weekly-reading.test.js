@@ -198,14 +198,15 @@ describe('weekly reading credentials', () => {
     getSpeechApiKey.mockResolvedValue('stored-speech');
     expect(await weeklyConfig()).toMatchObject({ arkApiKey: 'stored-modelark', speechApiKey: 'stored-speech' });
     expect(getSpeechApiKey).toHaveBeenCalledWith('global');
-    expect(getTextProviderApiKey).not.toHaveBeenCalled();
+    expect(getTextProviderApiKey).toHaveBeenCalledWith('google-gemini');
+    expect(await weeklyConfig()).toMatchObject({tutorProvider:'gemini',textModel:'gemini-4-neon'});
   });
 
   it('uses the saved regional ModelArk credential when Gemini is the active text provider', async () => {
     Object.assign(settings, { serviceRegion: 'global', providerMode: 'profile', textProviderId: 'google-gemini', apiKey: 'stored-gemini' });
     getTextProviderApiKey.mockResolvedValue('stored-modelark');
     getSpeechApiKey.mockResolvedValue('');
-    expect(await weeklyConfig()).toMatchObject({ arkApiKey: 'stored-modelark', speechApiKey: '', usingArk: false });
+    expect(await weeklyConfig()).toMatchObject({ arkApiKey: 'stored-modelark', tutorApiKey:'stored-gemini', speechApiKey: '', usingArk: false });
     expect(getTextProviderApiKey).toHaveBeenCalledWith('byteplus-global');
   });
 
@@ -221,6 +222,7 @@ describe('weekly reading credentials', () => {
     Object.assign(settings, {
       serviceRegion: 'global', providerMode: 'profile', textProviderId: 'google-gemini',
       weeklyTutorModels: { global: 'ep-weekly-global', cn: 'ep-weekly-cn' },
+      weeklyTutorProvider:'ark',
       weeklyAudioModels: { global: 'ep-narration-global', cn: 'ep-narration-cn' },
     });
     getTextProviderApiKey.mockResolvedValue('stored-modelark');
@@ -236,6 +238,7 @@ describe('weekly reading credentials', () => {
     Object.assign(settings, {
       serviceRegion: 'global', providerMode: 'custom', baseUrl: 'https://ark.ap-southeast.bytepluses.com/api/v3/',
       model: 'ep-existing-ark', apiKey: 'stored-modelark', weeklyTutorModels: { global: '' },
+      weeklyTutorProvider:'ark',
     });
     getSpeechApiKey.mockResolvedValue('');
     expect(await weeklyConfig()).toMatchObject({

@@ -9,6 +9,8 @@ import { nativeWeeklyReading, resolveWeeklyModels, sharesArkKey } from './weekly
 import { nativeWeeklySpeak, probeWeeklyNarration, probeWeeklyText } from './weekly-native.js';
 import { serviceFailure, validateServiceDraft } from './service-checks.js';
 import { bindSecretVisibility, secretInputHTML } from './secret-input.js';
+import { trackReadingCall } from './reading-usage.js';
+import { sharesGeminiKey } from './weekly-gemini.js';
 import './service-setup.css';
 
 const sample = 'Your voice practice is ready.';
@@ -17,9 +19,9 @@ const inputAttrs = 'autocomplete="off" autocapitalize="off" spellcheck="false"';
 const keyInput = (id, label, help) => '<label class="fld"><span id="setup-label-' + id + '">' + esc(label) +
   '</span>' + secretInputHTML('setup-' + id, '') + '<small id="setup-help-' + id + '">' + esc(help) + '</small></label>';
 const fieldLabel = {
-  text: '修改文本 Key', ark: '修改方舟 Key', speech: '修改语音 Key',
+  text: '修改文本 Key', ark: '修改方舟 Key', gemini: '修改 Gemini Key', speech: '修改语音 Key',
   model: '检查旁白模型', 'tutor-model': '检查精读辅导模型', provider: '选择文本服务',
-  url: '检查服务地址', 'text-model': '检查文本模型',
+  url: '检查服务地址', 'text-model': '检查文本模型', 'tutor-provider':'选择精读导师',
 };
 const checks = [
   ['text', '文本模型', '分析、精简、判卷'],
@@ -69,7 +71,8 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
       const sameRegion = settings.serviceRegion === region;
       try {
         const [providerKeys, customKey, speechKey] = await Promise.all([
-          Promise.all(providers.map(async p => [p.id, await S.savedTextProviderApiKey(p.id, region)])),
+          Promise.all([...new Set([...providers.map(p => p.id), 'google-gemini'])].map(async id =>
+            [id, await S.savedTextProviderApiKey(id, id === 'google-gemini' ? 'global' : region)])),
           sameRegion && settings.providerMode === 'custom' ? S.savedCustomProviderApiKey(region) : '',
           S.savedSpeechApiKey(region),
         ]);
@@ -85,6 +88,8 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
             textModel: sameRegion ? settings.model : '',
             voiceMode: settings.voiceMode === 'cloud' ? 'cloud' : 'system',
             tutorModel: settings.weeklyTutorModels?.[region] || '',
+            tutorProvider: settings.weeklyTutorProvider === 'ark' ? 'ark' : 'gemini',
+            geminiModel: settings.weeklyGeminiModel || '',
             audioModel: settings.weeklyAudioModels?.[region] || '',
             textKeys: {}, arkKey: '', speechKey: '',
           };
@@ -117,12 +122,16 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
         keyField: 'text',
       };
       const shared = sharesArkKey(text, ark);
+      const gemShared = sharesGeminiKey(text);
       const weekly = {
         region, provider: ark,
         arkApiKey: (shared ? text.apiKey : form.arkKey.trim()) || saved.keys[ark.id],
         keyField: shared ? 'text' : 'ark',
         ...resolveWeeklyModels(region, ark, text, form),
       };
+      weekly.tutorKeyField = weekly.tutorProvider === 'ark' ? weekly.keyField : gemShared ? 'text' : 'gemini';
+      weekly.tutorApiKey = weekly.tutorProvider === 'ark' ? weekly.arkApiKey :
+        (gemShared && text.apiKey) || form.textKeys['google-gemini']?.trim() || saved.keys['google-gemini'] || '';
       const speech = {
         keyField: 'speech', serviceRegion: region, voiceMode: form.voiceMode,
         apiKey: form.speechKey.trim() || saved.speechKey,
@@ -135,8 +144,10 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
     function focusField(id) {
       if (!current) return;
       if (id === 'ark' && draft().shared) id = 'text';
+      if (id === 'gemini') id = draft().weekly.tutorKeyField;
       if (id === 'url' || id === 'text-model') get('custom').open = true;
       const input = get(id);
+      for(let el=input;el&&el!==root;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;
       input?.focus({ preventScroll: true });
       input?.scrollIntoView({ block: 'center' });
     }
@@ -149,9 +160,9 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
         (check ? '<button type="button" class="btn btn-sm btn-ghost" id="setup-recheck">验证此项</button>' : '') + '</div>' : '') +
         '<button type="button" class="link setup-jump" id="setup-jump">直接去测试 ↓</button>' +
         '<label class="fld"><span>1. 选择使用哪个地区的账号</span><select id="setup-region">' +
-        opt('cn', region, '中国大陆 · 火山引擎') + opt('global', region, '海外 · BytePlus / Gemini') +
+        opt('cn', region, '中国大陆 · 火山引擎') + opt('global', region, '海外 · BytePlus') +
         '</select><small id="setup-region-note"></small></label>' +
-        '<section class="setup-section"><h4>2. 配置凭据和模型</h4>' +
+        '<section class="setup-section"><h4>服务凭据</h4>' +
         '<label class="fld"><span>文本服务</span><select id="setup-provider">' +
         textProvidersForRegion(region).map(p => opt(p.id, form.providerId, p.label)).join('') +
         opt('custom', form.providerId, '自定义接入点') + '</select></label>' +
@@ -161,28 +172,31 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
         [['chat_completions','Chat Completions'], ['responses','Responses API'], ['anthropic_messages','Anthropic Messages'], ['gemini','Google Gemini']]
           .map(([id, label]) => opt(id, form.protocol, label)).join('') +
         '</select></label><label class="fld"><span>服务地址</span><input id="setup-url" type="url" ' + inputAttrs + '></label>' +
-        '<label class="fld"><span>文本模型名 / 接入点 ID</span><input id="setup-text-model" ' + inputAttrs + '></label></details>' +
+        '<label class="fld"><span>文本模型名 / 接入点 ID</span><input type="text" id="setup-text-model" ' + inputAttrs + '></label></details>' +
         keyInput('speech', profile.speech.label + ' API Key', '用于语音识别和朗读，同一个 Key 只填一次。') +
-        '<label class="fld"><span>日常练习语音</span><select id="setup-voice-mode">' +
-        opt('system', form.voiceMode, '使用系统语音') + opt('cloud', form.voiceMode, '使用云端语音') +
-        '</select><small>精读仍会使用上面的云端语音 Key。</small></label>' +
-        (nativeWeeklyReading ? '<div class="setup-section" id="setup-weekly-models"><h4>每周精读</h4>' +
-          '<div id="setup-separate-ark">' + keyInput('ark', ark.label + ' API Key（精读）', '两个精读模型共用这个 Key。') + '</div>' +
-          '<label class="fld"><span>精读辅导 · 模型 ID / 接入点 ID</span><input id="setup-tutor-model" maxlength="128" ' + inputAttrs + '>' +
+        (nativeWeeklyReading?'<label class="fld"><span>复述与追问的语音输入</span><select id="setup-voice-mode">'+opt('system',form.voiceMode,'系统语音')+opt('cloud',form.voiceMode,'云端识别 · 使用语音 Key')+'</select></label>':'') +
+        (nativeWeeklyReading ? '<div class="setup-section" id="setup-weekly-models"><h4>讲解与旁白</h4><small>两个地区均可选择 Gemini 导师。</small>' +
+          '<label class="fld"><span>精读导师</span><select id="setup-tutor-provider">' +
+          opt('gemini', form.tutorProvider, 'Google Gemini') + opt('ark', form.tutorProvider, ark.label) + '</select></label>' +
+          '<div id="setup-separate-gemini">' + keyInput('gemini','Gemini API Key','用于精读导师。') + '</div>' +
+          '<div id="setup-separate-ark">' + keyInput('ark', ark.label + ' API Key（精读）', '用于 Seed 旁白，选择方舟导师时也用于辅导。') + '</div>' +
+          '<details class="advanced"><summary>高级：模型与接入点</summary><label class="fld"><span>精读辅导 · 模型 ID / 接入点 ID</span><input type="text" id="setup-tutor-model" maxlength="128" ' + inputAttrs + '>' +
           '<small id="setup-help-tutor-model"></small></label>' +
-          '<label class="fld"><span>精读旁白 · 模型 ID / 接入点 ID</span><input id="setup-model" maxlength="128" ' + inputAttrs + '>' +
-          '<small>填写当前地区已开通的 Seed Audio 1.5 模型 ID 或接入点 ID。留空使用输入框显示的默认模型；账号仍须有调用权限。</small></label></div>' : '') +
-        '</section><section class="setup-section" id="setup-checks"><div class="setup-section-head"><h4>3. 逐项验证</h4>' +
+          '<label class="fld"><span>精读旁白 · 模型 ID / 接入点 ID</span><input type="text" id="setup-model" maxlength="128" ' + inputAttrs + '>' +
+          '<small>留空使用当前地区默认的 Seed Audio 1.5，账号须已开通。</small></label></details></div>' : '') +
+        '</section><section class="setup-section" id="setup-checks"><div class="setup-section-head"><h4>测试服务</h4>' +
         '<button type="button" class="btn btn-sm btn-ghost" id="setup-test-all">全部测试</button></div>' +
         '<p class="tiny">用固定短句验证，不发送学习内容、不修改配置。测试可能产生少量用量。</p>' +
-        checks.filter(([id]) => nativeWeeklyReading || !['weekly-text', 'weekly-tts', 'narration'].includes(id)).map(row).join('') +
+        checks.filter(([id]) => nativeWeeklyReading ? !['text','tts'].includes(id) : id === 'text').map(row).join('') +
         '</section><div class="row setup-actions">' +
         (back ? '<button type="button" class="btn btn-ghost" id="setup-back">返回设置</button>' : '') +
         '<button type="button" class="btn btn-pri grow" id="setup-save">保存配置</button></div>';
       get('url').value = form.url;
       get('text-model').value = form.textModel;
       get('custom').open = form.providerId === 'custom';
-      if (get('tutor-model')) get('tutor-model').value = form.tutorModel;
+      const tutorField = () => form.tutorProvider === 'ark' ? 'tutorModel' : 'geminiModel';
+      if (get('tutor-model')) get('tutor-model').value = form[tutorField()];
+      if (get('gemini')) get('gemini').value = form.textKeys['google-gemini'] || '';
       if (get('model')) get('model').value = form.audioModel;
       get('text').value = form.textKeys[form.providerId] || '';
       if (get('ark')) get('ark').value = form.arkKey;
@@ -207,13 +221,19 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
         change(event.target.value);
         invalidate();
       });
-      edit('text', v => { form.textKeys[form.providerId] = v; });
+      edit('text', v => { form.textKeys[form.providerId] = v; if(form.providerId === 'google-gemini' && get('gemini')) get('gemini').value=v; });
+      edit('gemini', v => { form.textKeys['google-gemini'] = v; });
+      if(get('tutor-provider')) get('tutor-provider').onchange = e => {
+        form.tutorProvider=e.target.value;
+        get('tutor-model').value=form[tutorField()];
+        invalidate();
+      };
       edit('ark', v => { form.arkKey = v; });
       edit('speech', v => { form.speechKey = v; });
       edit('url', v => { form.url = v; });
       edit('text-model', v => { form.textModel = v; });
       edit('protocol', v => { form.protocol = v; });
-      edit('tutor-model', v => { form.tutorModel = v; });
+      edit('tutor-model', v => { form[tutorField()] = v; });
       edit('model', v => { form.audioModel = v; });
       edit('voice-mode', v => { form.voiceMode = v; });
       get('back')?.addEventListener('click', back);
@@ -236,15 +256,18 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
       get('region-note').textContent = '已保存：' + regionLabel(S.state.settings.serviceRegion) + '。切换地区后需保存才会生效。';
       get('custom').hidden = d.text.providerMode !== 'custom';
       if (get('separate-ark')) get('separate-ark').hidden = d.shared;
+      if (get('separate-gemini')) {
+        get('separate-gemini').hidden = d.weekly.tutorKeyField !== 'gemini';
+        get('gemini').placeholder = keyPlaceholder(current.saved.keys['google-gemini']);
+      }
       if (get('tutor-model')) {
         get('tutor-model').placeholder = d.weekly.defaultTutor;
-        get('help-tutor-model').textContent = '用于提取重点和词组练习。填当前地区支持 Responses API 的方舟文本接入点；留空' +
-          (d.weekly.usesCustomArk ? '沿用上方自定义方舟模型。' : '使用输入框显示的默认模型。');
+        get('help-tutor-model').textContent = '用于段落解析和词组练习。留空使用 ' + d.weekly.defaultTutor + '。';
         get('model').placeholder = d.weekly.defaultAudio;
       }
       get('text').placeholder = keyPlaceholder(d.oldKey);
       get('label-text').textContent = (d.text.providerMode === 'custom' ? '自定义服务' : d.provider.label) + ' API Key';
-      get('help-text').textContent = (d.shared && nativeWeeklyReading ? '精读辅导和旁白共用此 Key。' :
+      get('help-text').textContent = (d.shared && nativeWeeklyReading ? '精读旁白也使用此 Key。' :
         d.text.providerMode === 'custom' ? '使用该服务地址对应的 Key。' : d.provider.keyHelp);
       if (get('ark')) get('ark').placeholder = keyPlaceholder(current.saved.keys[current.ark.id]);
       get('speech').placeholder = keyPlaceholder(current.saved.speechKey);
@@ -276,11 +299,12 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
       for (const input of $$('input, select', content)) input.disabled = saving;
       const count = Object.values(results).filter(v => v.state === 'pass').length;
       const failed = Object.values(results).filter(v => v.state === 'fail').length;
-      const configured = [d.text.apiKey, d.speech.apiKey, ...(!d.shared && nativeWeeklyReading ? [d.weekly.arkApiKey] : [])];
+      const configured = nativeWeeklyReading ? [d.weekly.arkApiKey, d.speech.apiKey, ...(d.weekly.tutorProvider === 'gemini' ? [d.weekly.tutorApiKey] : [])] : [d.text.apiKey];
       const missing = configured.filter(k => !k).length;
       summary.textContent = note || (busy ? '正在测试当前配置…' :
         count || failed ? '已通过 ' + count + ' 项' + (failed ? '，' + failed + ' 项未通过' : '') +
           (missing ? ' · 还有 ' + missing + ' 个 Key 待填写' : '') :
+          nativeWeeklyReading ? ['讲解'+(d.weekly.tutorApiKey?'已配置':'待配置'),'语音'+(d.speech.apiKey?'已配置':'待配置'),'旁白'+(d.weekly.arkApiKey&&d.speech.apiKey?'已配置':'待配置')].join(' · ') :
           missing ? '还有 ' + missing + ' 个 Key 待填写。' : '凭据已填写。点测试可确认各服务是否可用。');
     }
 
@@ -307,7 +331,7 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
                 detail = '文本模型已返回测试结果。';
                 break;
               case 'asr':
-                await probeCloudRecognition({ profile: d.profile, apiKey: d.speech.apiKey });
+                await trackReadingCall('dictate','test',()=>probeCloudRecognition({ profile: d.profile, apiKey: d.speech.apiKey }));
                 detail = '转写连接已通过，未测试录音内容。';
                 break;
               case 'tts':
@@ -368,6 +392,10 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
         d.text.apiKey !== S.state.settings.apiKey ||
         ['protocol', 'model', 'baseUrl'].some(key => d.text[key] !== S.activeProviderConfig()[key]);
       try {
+        if (nativeWeeklyReading && d.weekly.tutorProvider === 'gemini' && d.weekly.tutorApiKey &&
+            (current.form.textKeys['google-gemini']?.trim() || sharesGeminiKey(d.text))) {
+          await setTextProviderApiKey('google-gemini', d.weekly.tutorApiKey);
+        }
         if (nativeWeeklyReading && !d.shared && current.form.arkKey.trim()) {
           await setTextProviderApiKey(current.ark.id, d.weekly.arkApiKey);
         }
@@ -376,6 +404,8 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
         if (nativeWeeklyReading) {
           const { tutorModel, audioModel } = current.form;
           const s = S.state.settings;
+          s.weeklyTutorProvider = current.form.tutorProvider;
+          s.weeklyGeminiModel = current.form.geminiModel.trim();
           s.weeklyTutorModels = { ...s.weeklyTutorModels, [d.region]: tutorModel.trim() };
           s.weeklyAudioModels = { ...s.weeklyAudioModels, [d.region]: audioModel.trim() };
         }
