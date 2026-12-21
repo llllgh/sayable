@@ -6,14 +6,15 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { cleanWeeklyFocus, cleanWeeklyLesson, isWeeklyPhrase, weeklyFocusInstructions, weeklyLessonInstructions } from '../js/weekly-phrases.js';
 import { briefInstructions, checkedBriefs } from '../js/weekly-offline-plan.js';
-import { analysisInstructions, checkedAnalysis } from '../js/weekly-analysis.js';
+import {feedbackInput,checkedFeedback,feedbackInstructions,tutorPayload} from '../js/work-english.js';
+import { analysisInstructions, requestAnalysis } from '../js/weekly-analysis.js';
 import { weeklyGeminiModel, geminiTutorRequest, geminiTutorAnswer } from '../js/weekly-gemini.js';
-import { explanationInput, explanationInstructions, checkedExplanation } from '../js/weekly-explanation.js';
+import { revisionInstructions,explanationInput, explanationInstructions, checkedExplanation } from '../js/weekly-explanation.js';
 
 const base = '/__weekly/';
 const ark = 'https://ark.ap-southeast.bytepluses.com/api/v3';
 const voice = 'https://voice.ap-southeast-1.bytepluses.com/api/v3/text-to-speech/multi_male_ryan_v3_uranus_bigtts/streaming';
-const words = text => text.toLowerCase().match(/[a-z0-9]+(?:['’][a-z]+)?/g)?.map(v => v.replaceAll('’', "'")) ?? [];
+import {tokens as words} from '../js/weekly-source.js';
 const sameWords = (a, b) => a.join('\0') === b.join('\0');
 const hash = text => createHash('sha256').update(text).digest('hex');
 const web = value => value && /^https:\/\/[^/@]+(?:\.bytepluses\.com|\.volces\.com|\.byteplus\.com|\.doubaocdn\.com)\//.test(value);
@@ -197,18 +198,19 @@ export function weeklyReadingLocal(root, env) {
           }
           if (req.method !== 'POST') throw fail(405, '不支持的请求');
           const body = await jsonBody(req, path === 'explanation' ? 64_000 : undefined);
+          if(path==='feedback'){const f=feedbackInput(body);return emit(res,checkedFeedback(await tutor(feedbackInstructions,tutorPayload(f),env),f.sentences));}
           if (path === 'explanation') {
             let input;
             try { input = explanationInput(body); }
             catch (error) { throw fail(400, error.message); }
-            const answer = await tutor(explanationInstructions, JSON.stringify(input), env);
-            try { return emit(res, checkedExplanation(answer)); }
+            const answer = await tutor(input.mode==='revise'?revisionInstructions:explanationInstructions, JSON.stringify(input), env);
+            try { return emit(res, checkedExplanation(answer,input)); }
             catch (error) { throw fail(502, error.message); }
           }
           if(path==='analysis'){
             const text=input(body,1200),s=body.sentences;
             if(!Array.isArray(s)||!s.length||!s.every(x=>typeof x==='string'&&x.trim())||s.join(' ')!==text)throw fail(400,'段落与原文不符');
-            return emit(res,checkedAnalysis(await tutor(analysisInstructions,JSON.stringify(s),env),{text,sentences:s}));
+            return emit(res,await requestAnalysis({text,sentences:s},(prompt,input)=>tutor(prompt,input,env),body.prior));
           }
           if(path==='briefs') {
             if(!Array.isArray(body.texts) || !body.texts.length || body.texts.length>4 || body.texts.some(t=>typeof t!=='string' || !t.trim() || t.length>1200)) throw fail(400,'无效段落');

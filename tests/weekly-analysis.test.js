@@ -15,7 +15,7 @@ beforeEach(()=>{vi.resetAllMocks();vi.unstubAllGlobals();vi.stubGlobal('navigato
 describe('two offline preparation options',()=>{
   it('does not accept a summary or cards for unrelated words as a complete translation',()=>{
     expect(()=>checkedAnalysis({...reply,translations:[reply.zh]},p)).toThrow();
-    expect(()=>checkedAnalysis({...reply,terms:[{...reply.terms[0],quote:'plan'}]},p)).toThrow();
+    expect(checkedAnalysis({...reply,terms:[{...reply.terms[0],quote:'plan'}]},p)).toMatchObject({translations:reply.translations,terms:[],incomplete:true});
     expect(value.translations).toHaveLength(2);
   });
   it('plans only selected paragraphs, deduplicates, and never schedules the disabled service',()=>{

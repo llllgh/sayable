@@ -22,18 +22,18 @@ export async function studyInventory(){
 export async function studyState(id,files){
   const analysis=await readAnalysis(id);
   const clips=analysis?await studyClips(id,analysis):[];
-  return {analysis,clips,textReady:!!analysis&&(!native||clips.every(c=>files.has(c.name)&&(!analysis.clipSizes?.[c.name]||files.get(c.name)===analysis.clipSizes[c.name])))};
+  return {analysis,clips,clipsReady:!!analysis&&clips.every(c=>files.has(c.name)),textReady:!!analysis&&!analysis.incomplete&&(!native||clips.every(c=>files.has(c.name)&&(!analysis.clipSizes?.[c.name]||files.get(c.name)===analysis.clipSizes[c.name])))};
 }
-export async function prepareStudy(row,generate,files,active){
+export async function prepareStudy(row,generate,files,active,types={text:true,clips:native}){
   return withAudioWrite(async()=>{
     let saved=await readAnalysis(row.id);
-    if(!saved){
+    if(types.text&&(!saved||saved.incomplete)){
       if(!active())return;
       if(navigator.onLine===false)throw Error('尚无本段解析，联网后可继续准备。');
       saved=await generate(row.p);
       await storeAnalysis(row.id,saved);
     }
-    if(!native)return;
+    if(!native||!types.clips||!saved)return;
     const sizes={...saved.clipSizes};
     for(const clip of await studyClips(row.id,saved)){
       if(!active())return;

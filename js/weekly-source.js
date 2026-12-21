@@ -42,13 +42,25 @@ function splitLongSentence(text) {
   return pieces;
 }
 
+function semanticSegments(text){
+  const result=[];let pending='';
+  for(const {segment} of sentenceSegmenter.segment(text)){
+    pending+=segment;
+    const inside=(pending.match(/\(/g)||[]).length>(pending.match(/\)/g)||[]).length;
+    const continuation=/[?!]["”)]\s*$/.test(pending)&&/^[a-z]/.test(text.slice(result.reduce((n,x)=>n+x.segment.length,0)+pending.length));
+    if(!inside&&!continuation){result.push({segment:pending});pending='';}
+  }
+  if(pending)result.push({segment:pending});return result;
+}
 function clean(line) {
   return line.replaceAll('&#x20;', ' ').replaceAll('&#39;', "'").replaceAll('&amp;', '&')
     .replace(/(\*\*|__)(.*?)\1/g, '$2').replace(/\[([^\]]+)\]\(https?:\/\/[^)]*\)/g, '$1').trim();
 }
 
-export function parseWeeklySource(raw) {
+export function titleCandidates(raw){if(/^#{1,6}\s/m.test(raw))return [];return raw.split(/\r?\n/).flatMap((line,i)=>{const s=line.trim();return s.length>0&&s.length<=75&&/[a-z]/i.test(s)&&!/[.!?;:]$/.test(s)&&s.split(/\s+/).length<=10?[{i,text:s}]:[]}).slice(0,32)}
+export function parseWeeklySource(raw,options={}) {
   const lines = raw.replace(/^\uFEFF/, '').replace(/\r/g, '').trim().split('\n');
+  const chosen=new Set(options.titles||[]);for(let i=0;i<lines.length;i++)if(chosen.has(i))lines[i]='## '+lines[i];
   const titleIndex = lines.findIndex(line => /^#\s+(?!#)/.test(line));
   const title = clean(lines[titleIndex]?.replace(/^#\s+/, '') || '本周文章');
   const nextLine = titleIndex >= 0 ? lines.slice(titleIndex + 1).find(line => line.trim()) : '';
@@ -77,19 +89,21 @@ export function parseWeeklySource(raw) {
     const text = batch.join(' ').replace(/\s+/g, ' ').trim();
     batch = [];
     if (!text) return;
-    let sentences = [];
+    let sentences = [],fragment=false;
     function add() {
       if (!sentences.length) return;
-      paragraphs.push({ section, sectionNumber, blockIndex:blocks.length-1, text: sentences.join(' '), sentences });
-      sentences = [];
+      const text=sentences.join(' '),semantic=semanticSegments(text).map(s=>s.segment.trim());
+      paragraphs.push({section,sectionNumber,blockIndex:blocks.length-1,text,sentences:semantic,fragment,changedCuts:semantic.length!==sentences.length});
+      sentences = [];fragment=false;
     }
     for (const item of sentenceSegmenter.segment(text)) {
       const next = item.segment.trim();
       if (!next) continue;
-      for (const piece of splitLongSentence(next)) {
+      const slices=splitLongSentence(next);
+      for (const piece of slices) {
         const combined = [...sentences, piece].join(' ');
         if (combined.split(/\s+/).length > MAX_NARRATION_WORDS || combined.length > MAX_NARRATION_CHARACTERS) add();
-        sentences.push(piece);
+        fragment||=slices.length>1;sentences.push(piece);
       }
     }
     add();
@@ -133,9 +147,11 @@ export function parseWeeklySource(raw) {
     const spoken = readable.replace(/\s*\/[ˈˌɑ-ʯ][^/]+\/(?=[\s.,;:]|$)/g, '')
       .replace(/\\+\(z\\+\)/g, 'z').replace(/\\+\(R\\+\)/g, 'R')
       .replace(/\\+\(\\pi R\^2\\+\)/g, 'pi R squared').replace(/\\+\(\\pi z\^2\\+\)/g, 'pi z squared');
+    if(options.lineBreaks&&english.length)flush();
     if (readable) english.push(readable);
     batch.push(spoken);
   }
+  let previous=-1,offset=0;for(const p of paragraphs){if(p.blockIndex!==previous)offset=0;p.blockOffset=offset;previous=p.blockIndex;offset+=p.text.length+1;}
   return { title, paragraphs, reader: { titleTranslation, blocks } };
 }
 
@@ -144,8 +160,8 @@ export async function weeklyHash(text) {
   return [...new Uint8Array(bytes)].map(v => v.toString(16).padStart(2, '0')).join('');
 }
 
-const tokens = text => (String(text || '').toLowerCase().match(/[a-z0-9]+(?:['’][a-z]+)?/g) || [])
-  .map(word => word.replaceAll('’', "'"));
+const small='zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+export const tokens=text=>(String(text||'').toLowerCase().replace(/%/g,' percent ').replace(/−/g,'-').replace(/\bminus\b|\bnegative\b/g,'-').match(/\d+(?:\.\d+)?|[a-z]+(?:['’][a-z]+)?|[<>=$€£+%±≤≥-]/g)||[]).map(w=>small.includes(w)?String(small.indexOf(w)):w.replaceAll('’',"'"));
 
 export function alignWeeklyNarration({ text, sentences, duration, result }) {
   const expected = tokens(text).join(' ');

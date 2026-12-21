@@ -100,7 +100,7 @@ describe('weekly phrase practice', () => {
     const data = { meaning: '证实', usage: '用于确认事实', example: 'The audit will establish that the controls are effective.',
       practice: 'The trial could establish that the method is safe.', cue: '试验或能证明该方法是安全的。', prompt: '用客户项目里的证据说明一件事。' };
     expect(cleanWeeklyLesson(data, quote, sentence).practiceGap).toEqual({ before: 'The trial could ', after: ' the method is safe.' });
-    expect(() => cleanWeeklyLesson({ ...data, practice: data.example }, quote, sentence)).toThrow('未生成');
+    expect(cleanWeeklyLesson({ ...data, practice: data.example,prompt:'' }, quote, sentence).practiceGap.before).toBe('We cannot ');
     expect(() => cleanWeeklyLesson({ ...data, example: 'The audit established that this worked.' }, quote, sentence)).toThrow('未生成');
     expect(recallAnswer('  Establish THAT! ')).toBe(recallAnswer(quote));
   });

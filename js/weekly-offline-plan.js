@@ -1,5 +1,6 @@
 export function checkedRecording(id, file, meta) {
   if (!file?.valid) return { status:'missing' };
+  if(meta?.rejected&&meta.id===id&&meta.bytes===file.size)return {status:'mismatch',uri:file.uri,size:file.size};
   if (id!==meta?.id || !Number.isFinite(meta.duration) || meta.duration<=0 || meta.duration>59 ||
       (meta.bytes!=null && meta.bytes!==file.size)) return {status:'verify',uri:file.uri,size:file.size};
   const cuts=Array.isArray(meta.cuts) && meta.cuts[0]===0 && meta.cuts.at(-1)===meta.duration &&

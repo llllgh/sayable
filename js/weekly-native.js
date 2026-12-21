@@ -1,3 +1,4 @@
+import {feedbackInput,checkedFeedback,feedbackInstructions,tutorPayload} from './work-english.js';
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { weeklyConfig } from './weekly-config.js';
@@ -5,11 +6,11 @@ import { withAudioWrite } from './reading-space.js';
 import { trackReadingCall } from './reading-usage.js';
 import { alignWeeklyNarration, weeklyHash } from './weekly-source.js';
 import { checkedRecording, briefInstructions, checkedBriefs } from './weekly-offline-plan.js';
-import { analysisInstructions, checkedAnalysis } from './weekly-analysis.js';
+import { requestAnalysis } from './weekly-analysis.js';
 import { cleanWeeklyFocus, cleanWeeklyLesson, weeklyFocusInstructions, weeklyLessonInstructions } from './weekly-phrases.js';
 import { weeklyFailure } from './weekly-errors.js';
 import { geminiTutorAnswer, geminiTutorRequest } from './weekly-gemini.js';
-import { explanationInstructions, explanationInput, checkedExplanation } from './weekly-explanation.js';
+import { revisionInstructions,explanationInstructions, explanationInput, checkedExplanation } from './weekly-explanation.js';
 
 const voice = registerPlugin('WeeklyVoice');
 const directory = Directory.Data;
@@ -129,14 +130,15 @@ async function probeNarration(settings) {
 }
 
 export const nativeWeeklyNarration = input => withAudioWrite(() => saveNarration(input));
-async function saveNarration({ text, sentences }) {
+async function saveNarration({ text, sentences,regenerate=false }) {
   if (!text || text.length > 1200 || text.split(/\s+/).length > 115) throw new Error('请把段落拆短');
   const id = await weeklyHash(text);
   const cached = await inspectWeeklyAudio(id);
   if (cached.meta) return cached.meta;
-  const settings = await config(cached.status==='verify'?'verify':'narration');
-  if (cached.status !== 'verify') await trackReadingCall('narration','learning',()=>generateNarration(settings,id,text));
-  const file = cached.status === 'verify' ? cached : await voice.inspectNarration({id});
+  const reuse=!regenerate&&['verify','mismatch'].includes(cached.status);
+  const settings = await config(reuse?'verify':'narration');
+  if (!reuse) await trackReadingCall('narration','learning',()=>generateNarration(settings,id,text));
+  const file = reuse ? cached : await voice.inspectNarration({id});
   if (!file.uri) throw Error('旁白下载不完整，不能离线播放。');
   const {uri}=file;
   const audioUrl = Capacitor.convertFileSrc(uri);
@@ -152,14 +154,14 @@ async function saveNarration({ text, sentences }) {
       const result=await voice.verifyNarration({apiKey:settings.speechApiKey,region:settings.region,pcm}).catch(error=>{throw voiceFailure(error,'verify',settings);});
       return alignWeeklyNarration({text,sentences,duration:wave.duration,result});
     });
-    const meta = { id, duration: wave.duration, cuts, bytes:file.size };
+    const meta = { id, duration: wave.duration, cuts, bytes:file.size,cutVersion:2 };
     await Filesystem.writeFile({ path: path(id, 'json'), directory, encoding: Encoding.UTF8, data: JSON.stringify(meta), recursive: true })
       .catch(() => { throw new Error('旁白未能保存到本机。请检查剩余存储空间，再重试。'); });
     return { ...meta, audioUrl };
   } catch (error) {
     // A verifier/network/storage failure must not invalidate an already paid download.
     if(error.code==='WEEKLY_NARRATION_MISMATCH' || error.name==='EncodingError' || error.message?.includes('超出旁白复核长度'))
-      await Filesystem.deleteFile({ path: path(id, 'wav'), directory }).catch(() => {});
+      await Filesystem.writeFile({path:path(id,'json'),directory,encoding:Encoding.UTF8,data:JSON.stringify({id,rejected:true,bytes:file.size})});
     throw error;
   }
 }
@@ -218,9 +220,13 @@ export async function nativeWeeklyBriefs(texts) {
   const settings=await config('focus');
   return trackReadingCall('focus','learning',async()=>checkedBriefs(await tutor('focus',briefInstructions,JSON.stringify(texts.map((text,i)=>({i,text}))),settings),texts.length));
 }
-export async function nativeWeeklyAnalysis(p) {
+export async function nativeFeedback(body){
+  const input=feedbackInput(body),settings=await config('explanation');
+  return trackReadingCall('feedback','learning',async()=>checkedFeedback(await tutor('explanation',feedbackInstructions,tutorPayload(input),settings),input.sentences));
+}
+export async function nativeWeeklyAnalysis(p,prior) {
   const settings=await config('analysis');
-  return trackReadingCall('analysis','learning',async()=>checkedAnalysis(await tutor('analysis',analysisInstructions,JSON.stringify(p.sentences),settings),p));
+  return trackReadingCall('analysis','learning',async()=>requestAnalysis(p,(prompt,input)=>tutor('analysis',prompt,input,settings),prior));
 }
 
 export async function nativeWeeklyLesson({ quote, sentence }) {
@@ -231,7 +237,7 @@ export async function nativeWeeklyLesson({ quote, sentence }) {
 export async function nativeWeeklyExplanation(body) {
   const input = explanationInput(body);
   const settings=await config('explanation');
-  return trackReadingCall('explanation','learning',async()=>checkedExplanation(await tutor('explanation', explanationInstructions, JSON.stringify(input), settings)));
+  return trackReadingCall('explanation','learning',async()=>checkedExplanation(await tutor('explanation',input.mode==='revise'?revisionInstructions:explanationInstructions, JSON.stringify(input), settings),input));
 }
 
 export async function nativeWeeklySpeak(text, signal, onAudio, settings) {
