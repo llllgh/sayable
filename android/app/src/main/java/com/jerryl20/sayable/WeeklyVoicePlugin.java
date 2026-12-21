@@ -40,6 +40,9 @@ public class WeeklyVoicePlugin extends Plugin {
         .connectTimeout(10, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS)
         .callTimeout(45, TimeUnit.SECONDS).build();
     private final Map<String, Call> streams = new ConcurrentHashMap<>();
+    // WAV downloads can stay healthy for minutes on a mobile connection.
+    // Retain the idle read timeout and the byte limit, independently of streaming calls.
+    private final OkHttpClient downloads = http.newBuilder().callTimeout(10, TimeUnit.MINUTES).build();
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private static boolean global(PluginCall call) {
@@ -152,17 +155,18 @@ public class WeeklyVoicePlugin extends Plugin {
             call.reject("旁白服务没有提供有效的音频链接");
             return;
         }
-        http.newCall(new Request.Builder().url(url).build()).enqueue(new Callback() {
+        downloads.newCall(new Request.Builder().url(url).build()).enqueue(new Callback() {
             @Override
             public void onFailure(Call download, IOException error) {
-                call.reject("旁白下载失败，请重试");
+                call.reject("旁白下载失败：" + error.getClass().getSimpleName());
             }
 
             @Override
             public void onResponse(Call download, Response response) {
                 File target = null;
                 try (Response reply = response) {
-                    if (!reply.isSuccessful() || reply.body() == null) throw new IOException();
+                    if (!reply.isSuccessful()) { call.reject("旁白下载失败：HTTP " + reply.code()); return; }
+                    if (reply.body() == null) throw new IOException();
                     if (reply.body().contentLength() > MAX_WAV_BYTES) throw new IOException();
                     File directory = new File(getContext().getFilesDir(), "weekly-reading");
                     if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException();

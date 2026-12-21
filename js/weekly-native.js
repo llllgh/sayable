@@ -102,7 +102,8 @@ async function generateNarration(settings, id, text) {
   if (await Filesystem.stat(timingPath).catch(() => null)) await Filesystem.deleteFile(timingPath);
   return voice.downloadNarration({ id, url }).catch(error => {
     const kind = error?.message?.includes('下载失败') ? 'audio-download' : 'audio-file';
-    throw Object.assign(new Error('旁白下载或文件校验失败，请重试。'), { kind });
+    const reason=String(error?.message||'');
+    throw Object.assign(new Error(/^旁白下载失败：(HTTP \d{3}|[A-Za-z]+Exception)$/.test(reason)?reason:'旁白下载或文件校验失败，请重试。'), { kind });
   });
 }
 
