@@ -5,6 +5,8 @@
   "type": "module",
   "description": "An offline-first personal English expression trainer.",
   "scripts": {
+    "prepare": "python3 scripts/install-hooks.py",
+    "guard": "python3 scripts/repo-guard.py staged",
     "dev": "vite",
     "build": "vite build",
     "check": "tsc --noEmit && vite build",

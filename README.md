@@ -35,6 +35,7 @@ Android 精读原文和段落解析保存在应用 WebView 的 IndexedDB；进�
 - Android SDK Platform 36
 - Android SDK Build-Tools 35.0.0
 - Android Platform Tools
+- Python 3 和 Gitleaks 8.30.1（macOS：`brew install gitleaks`），用于本地 Git 检查。
 
 ```bash
 npm ci
@@ -64,6 +65,8 @@ bash scripts/create-release-keystore.sh
 - `.env` 中的 `ANDROID_RELEASE_*` 参数
 
 这两个文件均已加入 `.gitignore`。
+
+`npm ci` 安装提交与推送钩子，保留现有公司钩子。首次开发也可手动运行 `npm run prepare`。`npm run guard` 检查暂存区完整快照；推送前检查拟推送引用的全部祖先，包括后来删除的文件。扫描器缺失或检测失败会阻止操作。密钥只填在本机配置或应用安全存储里，示例文件中的密钥字段必须为空。远端工作流在推送或 PR 后复查；阻止合并还需在 GitHub 分支规则中将 `Repository guard / scan` 设为必需检查。
 
 ## 验证
 

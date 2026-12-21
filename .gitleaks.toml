@@ -1,0 +1,26 @@
+[extend]
+useDefault = true
+
+# This exact string names an existing localStorage key, not a service credential.
+[[allowlists]]
+regexTarget = "secret"
+regexes = ['''^locue-weekly-pilot-v1$''']
+
+[[rules]]
+id = "locue-assigned-credential"
+description = "Literal assigned to an API key, auth header or signing password"
+regex = '''(?i)(?:api[_-]?key|speech[_-]?key|access[_-]?token|store[_-]?password|key[_-]?password|client[_-]?secret)["']?\s*[:=]\s*["']([a-z0-9_+/=.:-]{16,})["']'''
+secretGroup = 1
+
+# Exact inert strings used by the backup and HTTP error tests, in those files only.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(?:^|/)(?:backup-settings\.test\.ts|weekly-native-errors\.test\.js)$''']
+regexTarget = "secret"
+regexes = ['''^(?:test-(?:ark|voice)-credential|(?:test|imported)-(?:model|speech)-value)$''']
+
+[[rules]]
+id = "locue-provider-env-literal"
+description = "A populated provider API key or signing password in dotenv or a shell assignment"
+regex = '''(?im)^[ \t]*(?:export[ \t]+)?(?:[A-Z0-9_]*API_KEY|AZURE_SPEECH_KEY|ANDROID_RELEASE_(?:KEY|STORE)_PASSWORD)[ \t]*=[ \t]*["']?([A-Za-z0-9_+/=.:-]{12,})'''
+secretGroup = 1
