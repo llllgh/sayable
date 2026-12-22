@@ -9,9 +9,9 @@ Android 包名、数据库名和安全存储前缀保持原值；显示名称统
 
 ## 安装 Android 版
 
-当前公开版本：[Locue Android v0.4.16](https://github.com/llllgh/sayable/releases/tag/v0.4.16)，versionCode 29。
+当前公开版本：[Locue Android v0.4.17](https://github.com/llllgh/sayable/releases/tag/v0.4.17)，versionCode 30。
 
-可直接[下载已签名 APK](https://github.com/llllgh/sayable/releases/download/v0.4.16/app-release.apk)覆盖升级。请保留正式版应用数据；独立预览包的配置与正式版不互通。
+可直接[下载已签名 APK](https://github.com/llllgh/sayable/releases/download/v0.4.17/app-release.apk)覆盖升级。请保留正式版应用数据；独立预览包的配置与正式版不互通。
 
 ## 精读书架与工作英语
 
