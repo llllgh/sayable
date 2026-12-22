@@ -9,6 +9,17 @@ vi.mock('../js/store.js', () => ({ state: { settings } }));
 vi.mock('../src/platform/secure', () => ({ getTextProviderApiKey, getSpeechApiKey, setTextProviderApiKey: vi.fn() }));
 import { weeklyConfig } from '../js/weekly-config.js';
 import { alignWeeklyNarration, MAX_WEEKLY_SOURCE_CHARACTERS, parseWeeklySource, readWeeklySourceFile, validateWeeklySource } from '../js/weekly-source.js';
+
+it('matches a spoken year without losing the next sentence boundary or accepting the wrong year',()=>{
+  const sentences=['In 1893, they sailed.','Conditions were favourable.'],text=sentences.join(' ');
+  const words=['In','eighteen','ninety','three','they','sailed','Conditions','were','favorable']
+    .map((text,i)=>({text,start_time:i*500,end_time:i*500+400}));
+  const verify=transcript=>alignWeeklyNarration({text,sentences,duration:4.5,result:{text:transcript,utterances:[{words}]}});
+  expect(verify('In eighteen ninety-three, they sailed. Conditions were favorable.')).toEqual([0,2.95,4.5]);
+  expect(verify(text)).toEqual([0,2.95,4.5]);
+  for(const wrong of ['In eighteen ninety-four, they sailed. Conditions were favourable.','In 1893, they sailed. Conditions were not favorable.'])
+    expect(()=>verify(wrong)).toThrow('未对上');
+});
 import { cleanWeeklyFocus, cleanWeeklyLesson, recallAnswer, weeklyPhraseOffset } from '../js/weekly-phrases.js';
 import { estimateWeeklyBatch, planWeeklyBatch, runWeeklyBatch } from '../js/weekly-batch.js';
 

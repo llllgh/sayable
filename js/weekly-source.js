@@ -177,23 +177,52 @@ export async function weeklyHash(text) {
 const small='zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
 export const tokens=text=>(String(text||'').toLowerCase().replace(/%/g,' percent ').replace(/−/g,'-').replace(/\bminus\b|\bnegative\b/g,'-').match(/\d+(?:\.\d+)?|[a-z]+(?:['’][a-z]+)?|[<>=$€£+%±≤≥-]/g)||[]).map(w=>small.includes(w)?String(small.indexOf(w)):w.replaceAll('’',"'"));
 
+const tens=['twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'];
+
+// Keep original word boundaries for sentence playback even when an ASR year
+// is spelled out across several timestamped words.
+function compareNarration(expected, actual) {
+  const ends=[];
+  let i=0;
+  for(const token of expected){
+    // en-US transcription spells this word differently from British prose.
+    const spelling=token==='favourable'?'favorable':token==='favorable'?'favourable':null;
+    if(token===actual[i]||spelling===actual[i]){ends.push(++i);continue;}
+    const year=/^(1[0-9]|20)(\d{2})$/.exec(token);
+    if(!year||actual[i]!==String(+year[1]))return null;
+    const tail=+year[2], dec=tens.indexOf(actual[i+1]);
+    if(tail>=10&&actual[i+1]===String(tail))i+=2;
+    else if(tail%10>0&&dec>=0&&dec+2===Math.floor(tail/10)){
+      const digit=actual[i+2]==='-'?i+3:i+2;
+      if(actual[digit]!==String(tail%10))return null;
+      i=digit+1;
+    }else if(tail>0&&tail<10&&actual[i+1]==='oh'&&actual[i+2]===String(tail))i+=3;
+    else if(tail===0&&actual[i+1]==='hundred')i+=2;
+    else if(tail>=20&&dec>=0&&(dec+2)*10===tail)i+=2;
+    else return null;
+    ends.push(i);
+  }
+  return i===actual.length?ends:null;
+}
+
 export function alignWeeklyNarration({ text, sentences, duration, result }) {
-  const expected = tokens(text).join(' ');
-  if (!expected || expected !== tokens(result?.text).join(' ')) {
-    throw Object.assign(new Error('旁白转写和原文未对上，请重新生成本段'), { code: 'WEEKLY_NARRATION_MISMATCH' });
+  const expected = tokens(text);
+  if (!expected.length || !compareNarration(expected,tokens(result?.text))) {
+    throw Object.assign(new Error('旁白转写和原文未对上。录音已保留，可先重新核对。'), { code: 'WEEKLY_NARRATION_MISMATCH' });
   }
   const marks = (result.utterances || []).flatMap(utterance => utterance.words || [])
     .flatMap(word => tokens(word.text || word.word).map(token => ({
       token, start: Number(word.start_time) / 1000, end: Number(word.end_time) / 1000,
     })));
-  if (marks.map(mark => mark.token).join(' ') !== expected) return [];
+  const ends=compareNarration(expected,marks.map(mark=>mark.token));
+  if(!ends)return [];
   let offset = 0;
   const timings = sentences.map((sentence, index) => {
     const count = tokens(sentence).length;
-    const first = marks[offset];
+    const first = marks[offset ? ends[offset-1] : 0];
     offset += count;
     // The service omits start_time when the first word begins at zero.
-    return [index === 0 ? 0 : first?.start, marks[offset - 1]?.end];
+    return [index === 0 ? 0 : first?.start, marks[ends[offset-1]-1]?.end];
   });
   if (!timings.every(([start, end], i) => Number.isFinite(start) && Number.isFinite(end)
     && start >= 0 && end > start && end <= duration + 0.1 && (!i || start >= timings[i - 1][1]))) return [];
