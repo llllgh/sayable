@@ -34,6 +34,12 @@ it('keeps a paid WAV after ASR disconnects, resumes only verification, and store
   m.verify.mockRejectedValueOnce(new Error('network lost')).mockResolvedValue({text:p.text,utterances:[{words:['go','now','come','back'].map((text,i)=>({text,start_time:i*500,end_time:i*500+400}))}]});
   await expect(nativeWeeklyNarration(p)).rejects.toThrow('network lost');
   expect(m.remove).not.toHaveBeenCalled();expect(m.write).not.toHaveBeenCalled();
-  await expect(nativeWeeklyNarration(p)).resolves.toMatchObject({id,cuts:[0,.95,2],bytes:32044});
+  m.read.mockResolvedValue({data:JSON.stringify({id,rejected:true,bytes:32044})});
+  await expect(nativeWeeklyNarration({...p,verifyOnly:true})).resolves.toMatchObject({id,cuts:[0,.95,2],bytes:32044});
   expect(m.post).not.toHaveBeenCalled();expect(m.verify).toHaveBeenCalledTimes(2);
+});
+it('does not generate a new recording when asked to reverify a missing WAV',async()=>{
+  m.inspect.mockResolvedValue({valid:false});
+  await expect(nativeWeeklyNarration({text:'Read this.',sentences:['Read this.'],verifyOnly:true})).rejects.toThrow('未提交新的生成请求');
+  expect(m.post).not.toHaveBeenCalled();expect(m.verify).not.toHaveBeenCalled();
 });

@@ -44,5 +44,5 @@ export async function prepareStudy(row,generate,files,active,types={text:true,cl
       sizes[clip.name]=files.get(clip.name);
     }
     await storeAnalysis(row.id,{...saved,clipSizes:sizes});
-  });
+  },{narration:false});
 }

@@ -8,6 +8,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(CloudSpeechPlugin.class);
         registerPlugin(WeeklyVoicePlugin.class);
+        registerPlugin(NarrationPreparePlugin.class);
         registerPlugin(StudyToolsPlugin.class);
         registerPlugin(ShareInboxPlugin.class);
         registerPlugin(RecallNotificationsPlugin.class);

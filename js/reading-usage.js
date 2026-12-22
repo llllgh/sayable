@@ -17,6 +17,28 @@ export function usageSummary(date=new Date()) {
 export function setUsageReminder(value) {
   const d=load(); d.limit=value; localStorage.setItem(key,JSON.stringify(d));
 }
+// Native snapshots are cumulative; only merge the delta, even after WebView reload.
+export function mergeBackgroundUsage(snapshot,date=new Date()){
+  if(!snapshot?.id)return;
+  try{
+    const data=load(),last=data.lastBackground?.id===snapshot.id?data.lastBackground:{};
+    const today=day(date);
+    const counts=data.days[today]??={},group=(data.groups??={})[today]??={};
+    let added=0;
+    for(const kind of ['narration','verify']){
+      const delta=Math.max(0,(snapshot[kind]||0)-(last[kind]||0));
+      if(delta){counts[kind]=(counts[kind]||0)+delta;added+=delta;}
+    }
+    if(!added)return;
+    group.learning=(group.learning||0)+added;
+    data.lastBackground={id:snapshot.id,narration:snapshot.narration,verify:snapshot.verify};
+    const notify=data.limit>0&&data.notified!==today&&sum(counts)>=data.limit;
+    if(notify)data.notified=today;
+    localStorage.setItem(key,JSON.stringify(data));
+    if(notify)toast('今日精读调用已达到提醒次数');
+    return true;
+  }catch{}
+}
 // Count the attempt once. A later failure annotates that same attempt on its original day.
 export function beginReadingCall(kind,purpose='learning',date=new Date()) {
   const today=day(date);

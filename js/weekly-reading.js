@@ -457,10 +457,10 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
     void render();
   }
 
-  function prepareAudio(p, id,regenerate=false) {
+  function prepareAudio(p, id,regenerate=false,verifyOnly=false) {
     let task = narrationTasks.get(id);
     if (!task) {
-      task = (nativeWeeklyReading ? nativeWeeklyNarration({...p,regenerate}) : request('narration', post(p))).then(meta => {
+      task = (nativeWeeklyReading ? nativeWeeklyNarration({...p,regenerate,verifyOnly}) : request('narration', post(p))).then(meta => {
         metadata.set(id, meta);
         return meta;
       }).finally(() => narrationTasks.delete(id));
@@ -497,7 +497,7 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
     if(file.meta) metadata.set(id,file.meta);else metadata.delete(id);
     return file;
   };
-  const offline=offlinePanel({app,episode,pos:progress(),focus:state.focus,save,inspect,generate:prepareAudio,
+  const offline=offlinePanel({app,episode,articleId:key,pos:progress(),focus:state.focus,save,inspect,generate:prepareAudio,
     analyse:async p=>analyseOnce(p,await weeklyHash(p.text),true),
     pricing:pricing,
     native:nativeWeeklyReading,alive,signal:lifetime.signal,back:()=>void render(),jump:(i,audio)=>{listenMode=audio;progress().reveal=true;progress().mode=audio?'sentence':'paragraph';change(i);window.scrollTo(0,0);}});

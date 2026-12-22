@@ -2,7 +2,8 @@ import * as S from './store.js';
 import { nativeWeeklyReading } from './weekly-config.js';
 import { $, esc, toast } from './ui.js';
 import { serviceSetup } from './service-setup.js';
-import { usageSummary, setUsageReminder, metrics } from './reading-usage.js';
+import { usageSummary, setUsageReminder, metrics, mergeBackgroundUsage } from './reading-usage.js';
+import { backgroundStatus } from './narration-background.js';
 
 export function accountView(app) {
   const p=S.state.profile;
@@ -27,7 +28,7 @@ export function profileView(app) {
     if(form.isConnected) location.hash='me';
   };
 }
-export function usageView(app) {
+export function usageView(app, synced=false) {
   if(!nativeWeeklyReading){app.innerHTML='<section class="view account"><p>Web 开发版未记录供应商用量。费用可在对应服务商的账单查看。</p></section>';return;}
   const u=usageSummary();
   app.innerHTML=`<section class="view account"><div class="account-group account-form"><div class="kv"><b>今日调用</b><span>${u.today} 次</span></div>
@@ -40,4 +41,10 @@ export function usageView(app) {
     <p class="weekly-note">仅统计本机精读云服务；播放已有录音不计次。离线准备可估算标准旁白与转写价格，实际费用以服务商账单为准。</p>
     <details class="account-group account-form"><summary>每日次数提醒</summary><form><label class="fld"><span>每日调用提醒（次）</span><input type="number" min="1" max="10000" step="1" placeholder="不提醒" value="${u.limit || ''}"><small>达到次数时提醒，不中断生成；留空关闭。</small></label><button class="btn btn-ghost">保存提醒</button></form></details></section>`;
   $('form',app).onsubmit=e=>{e.preventDefault();try{setUsageReminder(Number($('input',e.currentTarget).value));toast('已保存用量提醒');}catch{toast('无法保存提醒');}};
+  if(!synced){
+    const view=app.firstElementChild;
+    void backgroundStatus().then(s=>{
+      if(mergeBackgroundUsage(s)&&view.isConnected)usageView(app,true);
+    }).catch(()=>{});
+  }
 }

@@ -3,6 +3,7 @@ import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { weeklyConfig } from './weekly-config.js';
 import { withAudioWrite } from './reading-space.js';
+import { pendingNarration } from './narration-background.js';
 import { trackReadingCall } from './reading-usage.js';
 import { alignWeeklyNarration, weeklyHash } from './weekly-source.js';
 import { checkedRecording, briefInstructions, checkedBriefs } from './weekly-offline-plan.js';
@@ -53,6 +54,7 @@ export async function inspectWeeklyAudio(id) {
     catch(e) { if(!(e instanceof SyntaxError) && e.code!=='OS-PLUG-FILE-0008' && !/not exist|not found|no such/i.test(e.message)) throw e; }
   }
   const result=checkedRecording(id,file,meta);
+  if(result.status==='missing'&&await pendingNarration(id))result.status='pending';
   if(result.meta) result.meta.audioUrl=Capacitor.convertFileSrc(file.uri);
   return result;
 }
@@ -131,12 +133,14 @@ async function probeNarration(settings) {
 }
 
 export const nativeWeeklyNarration = input => withAudioWrite(() => saveNarration(input));
-async function saveNarration({ text, sentences,regenerate=false }) {
+async function saveNarration({ text, sentences,regenerate=false,verifyOnly=false }) {
   if (!text || text.length > 1200 || text.split(/\s+/).length > 115) throw new Error('请把段落拆短');
   const id = await weeklyHash(text);
   const cached = await inspectWeeklyAudio(id);
   if (cached.meta) return cached.meta;
   const reuse=!regenerate&&['verify','mismatch'].includes(cached.status);
+  if(cached.status==='pending')throw Error('上次生成尚未完成。请到「选段与生成」继续，避免重复计费。');
+  if(verifyOnly&&!reuse)throw Error('本机录音已不可用；未提交新的生成请求。');
   const settings = await config(reuse?'verify':'narration');
   if (!reuse) await trackReadingCall('narration','learning',()=>generateNarration(settings,id,text));
   const file = reuse ? cached : await voice.inspectNarration({id});

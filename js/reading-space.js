@@ -1,3 +1,4 @@
+import {backgroundActive,backgroundStatus} from './narration-background.js';
 // File lengths are exact. UTF-8 text sizes exclude IndexedDB/WebView overhead.
 const mediaName = /^([a-f0-9]{64})(\.study-[a-f0-9]{64})?\.(wav|json)$/;
 export const bytesOf = value => new TextEncoder().encode(value).length;
@@ -26,13 +27,19 @@ export function planClear(files, scope, tier = 'media') {
 }
 export const totalSize = files => files.reduce((total,f) => total + f.size, 0);
 let writing = 0, clearing = false;
-export async function withAudioWrite(job) {
+export async function withAudioWrite(job,{narration=true}={}) {
   if (clearing) throw new Error('正在清理旁白，请稍后重试。');
   writing++;
-  try { return await job(); } finally { writing--; }
+  try {
+    if(narration&&backgroundActive(await backgroundStatus()))throw new Error('后台正在准备旁白，请等待完成或暂停。');
+    return await job();
+  } finally { writing--; }
 }
 export async function withAudioCleanup(job) {
   if (writing || clearing) throw new Error('旁白任务尚未结束，请稍后重试。');
   clearing = true;
-  try { return await job(); } finally { clearing = false; }
+  try {
+    if(backgroundActive(await backgroundStatus()))throw new Error('后台正在准备旁白，请等待完成或暂停。');
+    return await job();
+  } finally { clearing = false; }
 }
