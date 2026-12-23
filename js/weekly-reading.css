@@ -216,6 +216,7 @@ body:has(#app[data-route="weekly"]) #tabbar { display:none; }
 .reader-modes button { min-height:42px; color:var(--fg-2); border-bottom:2px solid transparent; font-weight:600; }
 .reader-modes button[aria-pressed="true"] { border-color:var(--acc); color:var(--acc-d); }
 .study-nav{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.prelisten{margin-bottom:16px;border-bottom:1px solid var(--line);padding-bottom:8px}.prelisten-head,.prelisten-term{display:flex;justify-content:space-between;align-items:center;gap:10px}.prelisten-head strong{font-size:15px}.prelisten-term{padding:5px 0}.prelisten-term small,.prelisten small{color:var(--fg-2)}.prelisten-term button{min-width:44px;min-height:44px}.prelisten-term p{font-size:14px;margin:0}
 .entry-setting{display:flex;align-items:center;justify-content:space-between;margin:8px 0 18px;color:var(--fg-2);font-size:14px}
 .entry-setting select{padding:5px 9px;max-width:60%}.entry-choose .account-group{margin:24px 0 16px}.entry-choose label{color:var(--fg-2)}
 .study-nav .reader-modes{border:0}

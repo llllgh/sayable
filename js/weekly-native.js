@@ -11,6 +11,7 @@ import { requestAnalysis } from './weekly-analysis.js';
 import { cleanWeeklyFocus, cleanWeeklyLesson, weeklyFocusInstructions, weeklyLessonInstructions } from './weekly-phrases.js';
 import { weeklyFailure } from './weekly-errors.js';
 import { geminiTutorAnswer, geminiTutorRequest } from './weekly-gemini.js';
+import {prelistenInstructions,prelistenFormat,previewInput,checkedPreview} from './weekly-prelisten.js';
 import { revisionInstructions,explanationInstructions, explanationInput, checkedExplanation } from './weekly-explanation.js';
 
 const voice = registerPlugin('WeeklyVoice');
@@ -188,7 +189,7 @@ async function tutor(stage, instructions, input, settings) {
   } else {
   const payload = await arkPost(settings, stage, 'responses', {
     model: settings.textModel, store: false, max_output_tokens: ['analysis','explanation'].includes(stage) ? 2200 : 700, thinking: { type: 'disabled' },
-    instructions, input,
+    instructions, input,...(instructions===prelistenInstructions?{text:prelistenFormat}:{}),
   }, 25_000);
   if (payload?.status === 'incomplete') throw weeklyFailure(stage, settings, { reason: 'incomplete' });
   if (payload?.status !== 'completed' || !Array.isArray(payload.output)) {
@@ -232,6 +233,10 @@ export async function nativeFeedback(body){
 export async function nativeWeeklyAnalysis(p,prior) {
   const settings=await config('analysis');
   return trackReadingCall('analysis','learning',async()=>requestAnalysis(p,(prompt,input)=>tutor('analysis',prompt,input,settings),prior));
+}
+export async function nativePrelisten(text,learner){
+  const settings=await config('focus');
+  return trackReadingCall('focus','learning',async()=>checkedPreview(await tutor('focus',prelistenInstructions,previewInput(text,learner),settings),text,learner));
 }
 
 export async function nativeWeeklyLesson({ quote, sentence }) {

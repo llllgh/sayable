@@ -8,6 +8,7 @@ import { cleanWeeklyFocus, cleanWeeklyLesson, isWeeklyPhrase, weeklyFocusInstruc
 import { briefInstructions, checkedBriefs } from '../js/weekly-offline-plan.js';
 import {feedbackInput,checkedFeedback,feedbackInstructions,tutorPayload} from '../js/work-english.js';
 import { analysisInstructions, requestAnalysis } from '../js/weekly-analysis.js';
+import {prelistenInstructions,prelistenFormat,previewInput,checkedPreview,listeningProfile} from '../js/weekly-prelisten.js';
 import { weeklyGeminiModel, geminiTutorRequest, geminiTutorAnswer } from '../js/weekly-gemini.js';
 import { revisionInstructions,explanationInput, explanationInstructions, checkedExplanation } from '../js/weekly-explanation.js';
 
@@ -130,7 +131,7 @@ async function tutor(instructions, input, env) {
   if (!env.ARK_API_KEY || !env.ARK_MODEL_ID) throw fail(503, '缺少文章分析配置');
   const response = await post(`${ark}/responses`, {
     model: env.ARK_MODEL_ID, store: false, max_output_tokens: [analysisInstructions, explanationInstructions].includes(instructions) ? 2200 : 700, thinking: { type: 'disabled' },
-    instructions, input,
+    instructions, input,...(instructions===prelistenInstructions?{text:prelistenFormat}:{}),
   }, { Authorization: `Bearer ${env.ARK_API_KEY}` }, 20_000);
   const payload = await response.json();
   const answer = payload.output?.flatMap(x => x.content ?? []).filter(x => x.type === 'output_text').map(x => x.text).join('');
@@ -211,6 +212,10 @@ export function weeklyReadingLocal(root, env) {
             const text=input(body,1200),s=body.sentences;
             if(!Array.isArray(s)||!s.length||!s.every(x=>typeof x==='string'&&x.trim())||s.join(' ')!==text)throw fail(400,'段落与原文不符');
             return emit(res,await requestAnalysis({text,sentences:s},(prompt,input)=>tutor(prompt,input,env),body.prior));
+          }
+          if(path==='prelisten'){
+            const text=input(body,1200),learner=listeningProfile({englishLevel:{cefr:body.learner?.level},vocabularySize:body.learner?.vocabularySize});
+            return emit(res,checkedPreview(await tutor(prelistenInstructions,previewInput(text,learner),env),text,learner));
           }
           if(path==='briefs') {
             if(!Array.isArray(body.texts) || !body.texts.length || body.texts.length>4 || body.texts.some(t=>typeof t!=='string' || !t.trim() || t.length>1200)) throw fail(400,'无效段落');

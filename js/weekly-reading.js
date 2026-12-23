@@ -1,4 +1,7 @@
 import {mountWork} from './work-practice.js';
+import {state as appState} from './store.js';
+import {listeningProfile,PRELISTEN_VERSION} from './weekly-prelisten.js';
+import {nativePrelisten} from './weekly-native.js';
 import {selectionTools,bindSelection} from './reading-selection.js';
 import {sourceRenderer,downloadOriginals} from './reading-source.js';
 import {withAudioWrite} from './reading-space.js';
@@ -31,6 +34,7 @@ const metadata = new Map();
 export function forgetAudioMeta(ids) { for (const id of ids) metadata.delete(id); }
 const narrationTasks = new Map();
 const focusTasks = new Map();
+const prelistenTasks=new Map();
 const speechCache = new Map();
 const explanationTasks = new Set();
 let pendingLessons = 0;
@@ -722,6 +726,7 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[],ent
       ${original?.missing?'<button class="btn-text" id="weekly-redownload">补下载原文媒体（'+original.missing+'）</button>':''}
       <section class="weekly-practice">
         <div class="reader-listen" ${listenMode?'':'hidden'}>
+        <section class="prelisten" aria-label="听前生词"><div class="prelisten-head"><strong>听前生词</strong><button class="btn-text" id="weekly-preview-terms">准备生词</button></div><div id="weekly-preview-list"></div><small id="weekly-preview-status" role="status"></small></section>
         <div class="weekly-position"><span>${single?`第 ${pos.sentence+1} / ${p.sentences.length} 句`:'整段精听'}</span><span>${understood[understoodKey]?'✓ 已听懂':''}</span></div>
         <div class="weekly-actions reader-player">
           <button id="weekly-rewind" ${single?'':'hidden'} aria-label="上一句">${glyph('prev')}</button>
@@ -795,6 +800,26 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[],ent
     returnDraft=false;
     const on = (name, handler, event = 'click') => $(`#weekly-${name}`, app)?.addEventListener(event, handler);
     on('paragraph',e=>change(Number(e.target.value)),'change');
+    if(listenMode){
+      const learner=listeningProfile(appState.profile),cacheKey=[PRELISTEN_VERSION,id,learner.level||'-',learner.vocabularySize||'-'].join(':'),taskKey=key+':'+cacheKey;
+      const list=$('#weekly-preview-list',app),btn=$('#weekly-preview-terms',app);
+      const paint=terms=>{
+        btn.hidden=true;
+        list.innerHTML=terms.length?terms.map((v,i)=>'<div class="prelisten-term"><div><b lang="en">'+esc(v.quote)+'</b> <small lang="en">'+esc(v.ipa)+'</small><p>'+esc(v.meaning)+'</p></div><button class="btn-text" aria-label="'+esc('听 '+v.quote+' 的发音')+'" data-preview-sound="'+i+'">'+glyph('voice')+'</button></div>').join(''):'<small>本段没有需要提前提示的词，可以直接听。</small>';
+        list.querySelectorAll('[data-preview-sound]').forEach(b=>b.onclick=()=>{const word=terms[+b.dataset.previewSound].quote;void studySpeak(word,clips.find(c=>c.text===word),'preview-status')});
+      };
+      const observe=async job=>{btn.disabled=true;btn.textContent='正在选词…';try{const terms=await job;if(isCurrent(token))paint(terms);}catch(e){if(isCurrent(token)){btn.disabled=false;btn.textContent='重试选词';showStatus('preview-status',e);}}};
+      if(pos.prelisten?.[cacheKey])paint(pos.prelisten[cacheKey]);
+      else if(prelistenTasks.has(taskKey))void observe(prelistenTasks.get(taskKey));
+      else btn.onclick=()=>{
+        if(navigator.onLine===false){showStatus('preview-status','本段尚未准备生词，联网后可准备。');return;}
+        pendingLessons++;
+        const job=(async()=>{const terms=await (nativeWeeklyReading?nativePrelisten(p.text,learner):request('prelisten',post({text:p.text,learner})));
+          (pos.prelisten??={})[cacheKey]=terms;save();return terms;
+        })().finally(()=>{prelistenTasks.delete(taskKey);pendingLessons--});
+        prelistenTasks.set(taskKey,job);void observe(job);
+      };
+    }
     bindModes();
     on('redownload',async e=>{const b=e.currentTarget;b.disabled=true;
       try{const res=await withAudioWrite(()=>downloadOriginals(article,m=>b.textContent=m),{narration:false});
