@@ -1,4 +1,7 @@
 import {mountWork} from './work-practice.js';
+import {selectionTools,bindSelection} from './reading-selection.js';
+import {sourceRenderer,downloadOriginals} from './reading-source.js';
+import {withAudioWrite} from './reading-space.js';
 import {confirmedMeaning,termKey,phraseLocation} from './work-english.js';
 import {nativeFeedback} from './weekly-native.js';
 import { $, esc, toast, openSheet, closeSheet } from './ui.js';
@@ -46,13 +49,15 @@ const post = value => ({
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
 });
 
-function highlighted(text, phrases) {
+function highlighted(text, phrases, personal=[]) {
   const matches = phrases.map((p, i) => ({ i, quote: p.quote, start: Number.isInteger(p.start)&&text.slice(p.start,p.start+p.quote.length)===p.quote?p.start:termOffset(text,p.quote) }))
     .filter(hit => hit.start >= 0).sort((a, b) => a.start - b.start || b.quote.length - a.quote.length);
   let end = 0, html = '';
-  for (const hit of matches) {
+  const pins=personal.filter(x=>text.slice(x.start,x.start+x.quote.length)===x.quote);
+  const intersects=(a,b)=>a.start<b.start+b.quote.length&&b.start<a.start+a.quote.length;
+  for (const hit of [...matches.filter(x=>!pins.some(y=>intersects(x,y))),...pins.map(x=>({...x,personal:true}))].sort((a,b)=>a.start-b.start||b.quote.length-a.quote.length)) {
     if (hit.start < end) continue;
-    html += esc(text.slice(end, hit.start)) + `<span class="weekly-mark" data-start="${hit.start}" data-phrase="${hit.i}" role="button" tabindex="0">${esc(hit.quote)}</span>`;
+    html += esc(text.slice(end, hit.start)) + `<span class="weekly-mark${hit.personal?' personal-mark':''}" data-start="${hit.start}" data-phrase role="button" tabindex="0">${esc(hit.quote)}</span>`;
     end = hit.start + hit.quote.length;
   }
   return html + esc(text.slice(end));
@@ -63,7 +68,7 @@ export function leaveWeeklyReading() {
   dispose = null;
 }
 
-export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
+export async function viewWeeklyReading(app, article, review=false,anchor=[],entryMethod='target') {
   leaveWeeklyReading();
   app.innerHTML = '<div class="view"><p role="status">正在打开本周文章…</p></div>';
   const lifetime = new AbortController();
@@ -75,9 +80,9 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
   let priceConfig;
   let refreshLesson = () => {};
   let refreshPassage = () => {};
-  let reading = false, practiceTop = 0;
+  let reading = entryMethod==='read', practiceTop = 0;
   let speedOpen = false;
-  let listenMode=false, showTranslation=false, sheetWanted=false, sheetTab='meaning', returnFocus=null;
+  let listenMode=entryMethod==='listen', studyingAfterListen=false,showTranslation=false, sheetWanted=false, sheetTab='meaning', returnFocus=null;
   let fullReaderReturn=null, selectionAbort;
   let rate = typeof state.rate === 'number' && state.rate >= 0.5 && state.rate <= 2 ? state.rate : 1;
   const rateLabel = () => `${rate.toFixed(2)}×`;
@@ -121,12 +126,28 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
   dispose = () => { stopRetell();save(); selectionAbort?.abort(); lifetime.abort(); stopSpeech(); stopNarration(); $('#reader-options').hidden=true; };
 
   episode = parseWeeklySource(article.raw,article.layout);
+  let original=await sourceRenderer(article,episode);
+  if(!alive())return;
+  app.addEventListener('click',e=>{
+    const img=e.target.closest('[data-image]');
+    if(img)openSheet('原图','<div class="original-zoom"><img src="'+esc(img.dataset.image)+'" alt="原文图片"></div>');
+  },{signal:lifetime.signal});
   episode.title = article.title;
   key = article.id;
   const progress = () => state.progress[key] ??= { index: episode.initial || 0, sentence: 0, mode: 'paragraph', understood: {}, drafts: {}, fullIndex: 0 };
   const current = () => episode.paragraphs[progress().index];
   const posState=progress();
+  if(listenMode)posState.reveal=false;
+  const pins=id=>posState.personalMarks?.[id]||[];
+  const pinned=(id,q,start)=>pins(id).some(x=>x.start===start&&x.quote===q);
+  function togglePin(id,quote,start){
+    const marks=posState.personalMarks??={}, old=marks[id]||[], remove=pinned(id,quote,start);
+    marks[id]=remove?old.filter(x=>x.start!==start||x.quote!==quote):[...old,{quote,start}];
+    if(!save()){marks[id]=old;return false;}
+    toast(remove?'已取消重点':'已加入我的重点');return true;
+  }
   posState.studied??={};posState.examples??={};posState.exercises??={};
+  posState.drafts??={};posState.understood??={};posState.fullIndex??=0;posState.sentence??=0;
   if(posState.anchor){const j=episode.paragraphs.findIndex(p=>p.blockIndex===posState.anchor.block&&p.blockOffset===posState.anchor.offset);if(j>=0)posState.index=j;}
   if(anchor[0]==='at')history.replaceState(null,'','#read/'+article.id);
   if(anchor[0]==='at'&&episode.paragraphs[Number(anchor[1])]){const i=Number(anchor[1]),p=episode.paragraphs[i];posState.index=i;posState.sentence=0;posState.anchor={block:p.blockIndex,offset:p.blockOffset};(posState.workScopes??={})[await weeklyHash(p.text)]=Math.min(3,Math.max(1,Number(anchor[2])||1));save()}
@@ -447,7 +468,9 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
     playerState = 'idle';
     const pos = progress();
     pos.reveal=false;showTranslation=false;sheetWanted=false;
-    if (pos.index !== index) { selected = undefined; showTranslation=false; writingQuote=''; }
+    if (pos.index !== index) { selected = undefined; showTranslation=false; writingQuote='';
+      if(studyingAfterListen){listenMode=true;studyingAfterListen=false;}
+    }
     pos.index = index;
     pos.sentence = sentence;
     pos.anchor={block:episode.paragraphs[index].blockIndex,offset:episode.paragraphs[index].blockOffset};
@@ -497,7 +520,7 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
     if(file.meta) metadata.set(id,file.meta);else metadata.delete(id);
     return file;
   };
-  const offline=offlinePanel({app,episode,articleId:key,pos:progress(),focus:state.focus,save,inspect,generate:prepareAudio,
+  const offline=offlinePanel({app,episode,articleId:key,pos:progress(),focus:state.focus,blind:()=>listenMode&&!progress().reveal,save,inspect,generate:prepareAudio,
     analyse:async p=>analyseOnce(p,await weeklyHash(p.text),true),
     pricing:pricing,
     native:nativeWeeklyReading,alive,signal:lifetime.signal,back:()=>void render(),jump:(i,audio)=>{listenMode=audio;progress().reveal=true;progress().mode=audio?'sentence':'paragraph';change(i);window.scrollTo(0,0);}});
@@ -517,6 +540,32 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
       })().finally(()=>{pendingLessons--;analysisTasks.delete(id);}));
     }
     return analysisTasks.get(id);
+  }
+  let lastReadFull=false;
+  function modeHeader(){
+    return `<header class="weekly-header"><h1>${esc(episode.title)}</h1></header>
+      <nav class="study-nav" aria-label="文章模式">
+        <div class="reader-modes" role="group" aria-label="学习模式"><button id="weekly-reading-mode" aria-pressed="${!listenMode}">阅读</button><button id="weekly-listening-mode" aria-pressed="${listenMode}">精听</button></div>
+        ${listenMode?'':`<div class="reading-scope" role="group" aria-label="阅读方式"><button id="weekly-reader-back" aria-pressed="${!reading}">分段阅读</button><button id="weekly-read" aria-pressed="${reading}">阅读全文</button></div>`}
+      </nav>`;
+  }
+  function bindModes(){
+    const selectListen=listen=>{
+      if(listenMode===listen)return;
+      studyingAfterListen=false;if(listen)lastReadFull=reading;
+      reading=!listen&&lastReadFull;listenMode=listen;
+      writingQuote='';returnDraft=false;progress().reveal=false;showTranslation=false;sheetWanted=false;notice='';speedOpen=false;
+      stopSpeech();stopNarration();playerState='idle';continuous=false;save();void render();window.scrollTo(0,0);
+    };
+    $('#weekly-reading-mode',app).onclick=()=>selectListen(false);
+    $('#weekly-listening-mode',app).onclick=()=>selectListen(true);
+    if(listenMode)return;
+    $('#weekly-read',app).onclick=()=>{if(!reading)openReader()};
+    $('#weekly-reader-back',app).onclick=async()=>{
+      if(!reading)return;
+      reading=false;lastReadFull=false;await render();
+      if(alive()&&!reading)window.scrollTo(0,practiceTop);
+    };
   }
   function openReader() {
     stopSpeech();
@@ -548,21 +597,17 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
       translation ? `<p lang="zh-CN" class="weekly-reader-zh" ${showTranslation?'':'hidden'}>${esc(translation)}</p>` : '',
     ].join('');
     app.innerHTML = `<article class="view weekly-reading weekly-reader">
+      ${modeHeader()}
       <div class="weekly-reader-tools">
-        <button type="button" class="btn-text" id="weekly-reader-back">返回本段</button>
         <button type="button" class="btn-text" id="weekly-reader-zh" aria-expanded="${showTranslation}">译文</button>
-        <button type="button" class="btn-text" id="weekly-reader-lookup" hidden>查选词</button>
         ${chapters.length ? `<label class="weekly-chapters">目录
           <select id="weekly-reader-chapter"><option value="">文章开头</option>${chapters.map(h =>
           `<option value="${h.i}">${esc(h.text || h.translation)}</option>`).join('')}</select>
         </label>` : ''}
       </div>
-      <div class="weekly-reader-scroll" tabindex="0" role="region" aria-label="文章正文">
-      <header class="weekly-reader-title">
-        <h1>${esc(episode.title)}</h1>
-        ${titleTranslation ? `<p lang="zh-CN">${esc(titleTranslation)}</p>` : ''}
-      </header>
-      <div class="weekly-reader-body">${blocks.map((block, i) => {
+      ${selectionTools}<div class="weekly-reader-scroll" tabindex="0" role="region" aria-label="文章正文">
+      ${titleTranslation ? `<p lang="zh-CN">${esc(titleTranslation)}</p>` : ''}
+      <div class="weekly-reader-body">${original?.after(-1)||''}${blocks.map((block, i) => {
         if (block.kind === 'heading') {
           const tag = block.chapter ? 'h2' : 'h3';
           return `<${tag} class="weekly-reader-heading" id="weekly-reader-heading-${i}">
@@ -579,32 +624,34 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
             const at=termOffset(p.text,selected);for(let n=words.length-1;n>=0;n--){const k=termOffset(p.text,words[n].quote);if(k<at+selected.length&&k+words[n].quote.length>at)words.splice(n,1);}
             words.push({quote:selected});
           }
-          return `<button class="btn-text" data-study-here="${j}">从这里精读 · 第 ${j+1} 段</button><p lang="en" class="weekly-reader-en" data-study-index="${j}">${highlighted(p.text,words)}</p>`+
+          return `<button class="btn-text" data-study-here="${j}">从这里精读 · 第 ${j+1} 段</button><p lang="en" class="weekly-reader-en" data-study-index="${j}">${highlighted(p.text,words,pins(ids[j]))}</p>`+
             (!block.translation ? a?passage('',a.translations.join('')):`<button data-full-translate="${j}" class="btn-text" ${showTranslation?'':'hidden'}>翻译本段</button>`:'');
         }).join('')+passage('',block.translation)+'</div>';
         return `<div class="weekly-reader-pair">${passage(block.text, block.translation)}</div>`;
-      }).join('')}</div>
+      }).map((html,i)=>html+(original?.after(i)||'')).join('')}</div>
       </div>
     </article>`;
     const reader = $('.weekly-reader', app);
-    function lookup(j,quote,start){
+    function lookup(j,quote,start,tab='meaning'){
       posState.selectedAt=start;
       fullReaderReturn={top:$('.weekly-reader-scroll',reader).scrollTop};
       const pos=progress();fullReaderReturn.index=pos.index;pos.index=j;pos.sentence=0;pos.mode='paragraph';pos.reveal=true;reading=false;
       selected=pos.selected=quote;remember(ids[j],quote,'',start);save();
-      sheetWanted=true;sheetTab='meaning';void render();
+      sheetWanted=true;sheetTab=tab;void render();
     }
     const openWord=e=>{
       const mark=e.target.closest('[data-phrase]');if(!mark||getSelection()?.toString().trim())return;
-      lookup(Number(mark.closest('[data-study-index]').dataset.studyIndex),mark.textContent,+mark.dataset.start);
+      const j=Number(mark.closest('[data-study-index]').dataset.studyIndex);
+      lookup(j,mark.textContent,+mark.dataset.start,isWeeklyPhrase(episode.paragraphs[j].text,mark.textContent)?'meaning':'detail');
     };
-    const find=$('#weekly-reader-lookup',reader);
-    let selection;
-    document.addEventListener('selectionchange',()=>{
-      const s=getSelection(), node=s?.anchorNode?.parentElement?.closest('[data-study-index]'),quote=s?.toString().trim();
-      selection=node&&reader.contains(node)&&node.contains(s.focusNode)&&isWeeklyPhrase(node.textContent,quote)?{j:+node.dataset.studyIndex,quote}:null;find.hidden=!selection;
-    },{signal:selectionAbort.signal});
-    find.onpointerdown=e=>e.preventDefault();find.onclick=()=>{if(selection){const s=getSelection(),r=s.getRangeAt(0),before=r.cloneRange();before.selectNodeContents(reader.querySelector('[data-study-index="'+selection.j+'"]'));before.setEnd(r.startContainer,r.startOffset);lookup(selection.j,selection.quote,before.toString().length+r.toString().indexOf(selection.quote));}};
+    bindSelection(reader,'[data-study-index]',{signal:selectionAbort.signal,pinned:x=>pinned(ids[+x.el.dataset.studyIndex],x.quote,x.start),action:(tab,x)=>{
+      const j=x?+x.el.dataset.studyIndex:(+[...reader.querySelectorAll('[data-study-index]')].find(el=>el.getBoundingClientRect().bottom>scroller.getBoundingClientRect().top)?.dataset.studyIndex||0);
+      if(tab==='pin'){
+        if(togglePin(ids[j],x.quote,x.start)){
+          const top=scroller.scrollTop;void render().then(()=>{const s=$('.weekly-reader-scroll',app);if(s)s.scrollTop=top;});
+        }
+      }else lookup(j,x?.quote||episode.paragraphs[j].text,x?.start??0,tab);
+    }});
     $('#weekly-reader-zh',reader).onclick=e=>{showTranslation=!showTranslation;e.currentTarget.setAttribute('aria-expanded',String(showTranslation));reader.querySelectorAll('.weekly-reader-zh,[data-full-translate]').forEach(el=>el.hidden=!showTranslation);};
     reader.querySelectorAll('[data-full-translate]').forEach(b=>b.onclick=async()=>{
       const j=+b.dataset.fullTranslate;b.disabled=true;b.textContent='翻译中…';
@@ -619,14 +666,12 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
     const resolve=(a)=>episode.paragraphs.findIndex(x=>x.blockIndex===a?.block&&x.blockOffset===a?.offset);
     const j=anchor?.from===posState.index?resolve(anchor):posState.index;
     reader.querySelector('[data-study-here="'+(j>=0?j:posState.index)+'"]')?.scrollIntoView({block:'start'});
-    const chapter=blocks.findLastIndex((b,i)=>i<=entry.blockIndex&&b.kind==='heading');const picker=$('#weekly-reader-chapter',reader);if(picker)picker.value=String(chapter);
-    scroller.onscroll=()=>{const top=scroller.getBoundingClientRect().top;const el=[...reader.querySelectorAll('[data-study-index]')].find(e=>e.getBoundingClientRect().bottom>top);if(el){const x=episode.paragraphs[+el.dataset.studyIndex];posState.readerAnchor={from:posState.index,block:x.blockIndex,offset:x.blockOffset};save()}};
+    const picker=$('#weekly-reader-chapter',reader);
+    const showChapter=block=>{if(picker)picker.value=String(chapters.findLast(h=>h.i<=block)?.i??'')};
+    showChapter(episode.paragraphs[j]?.blockIndex??entry.blockIndex);
+    scroller.onscroll=()=>{const top=scroller.getBoundingClientRect().top;const el=[...reader.querySelectorAll('[data-study-index]')].find(e=>e.getBoundingClientRect().bottom>top);if(el){const x=episode.paragraphs[+el.dataset.studyIndex];showChapter(x.blockIndex);posState.readerAnchor={from:posState.index,block:x.blockIndex,offset:x.blockOffset};save()}};
     reader.querySelectorAll('[data-study-here]').forEach(b=>b.onclick=()=>{reading=false;delete posState.readerAnchor;change(+b.dataset.studyHere);window.scrollTo(0,0)});
-    $('#weekly-reader-back', reader).onclick = async () => {
-      reading = false;
-      await render();
-      if (alive() && !reading) window.scrollTo(0, practiceTop);
-    };
+    bindModes();
     $('#weekly-reader-chapter', reader)?.addEventListener('change', e => {
       const index = e.currentTarget.value;
       const heading = index === '' ? null : $(`#weekly-reader-heading-${index}`, scroller);
@@ -638,7 +683,7 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
     stopRetell();
     selectionAbort?.abort();selectionAbort=new AbortController();
     const token = ++version;
-    $('#reader-options').hidden=reading;
+    $('#reader-options').hidden=true;
     if (reading) { await renderReader(token); return; }
     const p = current(), pos = progress();
     if (!p) return;
@@ -667,18 +712,14 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
     const last=pos.index===episode.paragraphs.length-1 && (!single||pos.sentence===p.sentences.length-1);
     const listWords=()=>focus.phrases.map((v,i)=>`<button type="button" data-word="${i}"><b lang="en">${esc(v.quote)}</b><span>${esc(v.meaning)}</span><i aria-hidden="true">›</i></button>`).join('');
     app.innerHTML = `<article class="view weekly-reading reader-workspace">
-      <header class="weekly-header">
-        <h1>${esc(episode.title)}</h1>
-      </header>
-      <div class="reader-menu" id="reader-menu" popover>
-        <button class="btn-text" id="weekly-read">阅读全文</button>
-      </div>
+      ${modeHeader()}
       <div class="weekly-actions article-outline" aria-label="文章导航">
         ${p.section||sections.length>1?`<label class="weekly-chapters">章节 <select id="weekly-chapter">${sections.map(x => `<option value="${x.i}" ${x===chapter?'selected':''}>${esc(x.label)}（全文第 ${x.i+1}${x.end>x.i+1?'–'+x.end:''} 段）</option>`).join('')}</select></label>`:''}
         <button class="btn-text" id="weekly-batch-open">选段与生成</button>
+        <label class="weekly-chapters">选择段落 <select id="weekly-paragraph">${episode.paragraphs.map((v,i)=>'<option value="'+i+'" '+(i===pos.index?'selected':'')+'>第 '+(i+1)+' 段'+(listenMode?'':' · '+esc(v.text.slice(0,48)))+'</option>').join('')}</select></label>
       </div>
       <div class="reader-progress"><span>${progressLabel}${pos.completedAt?' · 阅读完成':''}</span><button class="btn-text" id="weekly-review">本篇学过 ›</button></div>
-      <div class="reader-modes" aria-label="学习模式"><button id="weekly-reading-mode" aria-pressed="${!listenMode}">精读</button><button id="weekly-listening-mode" aria-pressed="${listenMode}">精听</button></div>
+      ${original?.missing?'<button class="btn-text" id="weekly-redownload">补下载原文媒体（'+original.missing+'）</button>':''}
       <section class="weekly-practice">
         <div class="reader-listen" ${listenMode?'':'hidden'}>
         <div class="weekly-position"><span>${single?`第 ${pos.sentence+1} / ${p.sentences.length} 句`:'整段精听'}</span><span>${understood[understoodKey]?'✓ 已听懂':''}</span></div>
@@ -706,16 +747,19 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
         </div>
         </div><p id="weekly-status" class="weekly-note" role="status"></p>
         <details id="weekly-transcript" ${!listenMode||pos.reveal ? 'open' : ''}>
-          <summary ${listenMode?'':'hidden'}>核对原文</summary>
+          <summary ${listenMode?'':'hidden'}>${pos.reveal?'收起原文':'揭晓原文'}</summary>
           <p class="weekly-text" lang="en" id="weekly-passage">${highlighted(paragraph, focus.phrases)}</p>
+          ${listenMode?'<button class="btn btn-ghost" id="weekly-study-words">学习本段词句 →</button>':''}
+          ${original?.at(pos.index)||''}
           <p class="weekly-point" id="weekly-translation" lang="zh-CN" ${showTranslation?'':'hidden'}>${esc(translation||'')}</p>
           <div class="weekly-actions">
             ${listenMode?'':'<button class="btn-text" id="weekly-read-aloud">系统朗读</button>'}
             <button class="btn-text" id="weekly-translate" aria-expanded="${showTranslation}">译文</button>
             ${single&&supplied?`<details><summary>看整段译文</summary><p>${esc(supplied)}</p></details>`:''}
             <button type="button" class="btn-text" id="weekly-focus" ${state.focus[id]?'hidden':''}>提取重点</button>
-            <button type="button" id="weekly-selection" class="btn-text" hidden>查选词</button>
           </div>
+          ${selectionTools}
+          <section class="reader-words" ${pins(id).length?'':'hidden'}><h2>我的重点</h2>${pins(id).map((x,i)=>`<button class="btn-text" data-personal="${i}">${esc(x.quote)}</button>`).join('')}</section>
           <p id="weekly-focus-status" role="status"></p>
           <section class="reader-words" ${focus.phrases.length?'':'hidden'}><h2>${single?'本句':'本段'}重点</h2><div id="weekly-words">${listWords()}</div></section>
           ${analysis?.terms.length?`<details><summary>更多词语</summary>${analysis.terms.filter(x=>!single||paragraph.includes(x.quote)).map(x=>`<button class="btn-text" data-more="${esc(x.quote)}">${esc(x.quote)}</button>`).join('')}</details>`:''}
@@ -724,7 +768,7 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
         <div class="weekly-pages">
           <button type="button" id="weekly-prev" class="btn-text" ${pos.index > 0 || single && pos.sentence > 0 ? '' : 'disabled'}>‹ 上一${single ? '句' : '段'}</button>
           <button type="button" id="weekly-understood" class="btn-text" ${listenMode?'':'hidden'}>${understood[understoodKey] ? '取消标记' : single?'听懂这句':'标记听懂本段'}</button>
-          <button type="button" id="weekly-next" class="btn-text">${last?(pos.completedAt?'回看本篇词组':'完成本次学习'):'下一'+(single?'句':'段')+' ›'}</button>
+          <button type="button" id="weekly-next" class="btn-text">${last?(pos.completedAt?'回看本篇词组':'完成本次学习'):studyingAfterListen?'盲听下一段 ›':'下一'+(single?'句':'段')+' ›'}</button>
         </div>
       </section>
       <details class="weekly-output" id="weekly-output" ${!listenMode&&(returnDraft||writingQuote)?'open':''}><summary>${writingQuote?'用词组造句':'用自己的话复述'}</summary>
@@ -750,16 +794,16 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
     }
     returnDraft=false;
     const on = (name, handler, event = 'click') => $(`#weekly-${name}`, app)?.addEventListener(event, handler);
+    on('paragraph',e=>change(Number(e.target.value)),'change');
+    bindModes();
+    on('redownload',async e=>{const b=e.currentTarget;b.disabled=true;
+      try{const res=await withAudioWrite(()=>downloadOriginals(article,m=>b.textContent=m),{narration:false});
+        original=await sourceRenderer(article,episode);if(alive())await render();if(res.errors.length)toast(res.errors[0]);}
+      catch(err){toast(err.message);b.disabled=false;}});
     app.querySelectorAll('[data-more]').forEach(b=>b.onclick=()=>usePhrase(b.dataset.more,b));
     on('review',reviewArticle);
     on('replay',()=>{stopNarration();continuous=false;playerState='idle';void play(p,token);});
     on('retell',()=>{writingQuote='';returnDraft=true;void render();});
-    const switchMode=listen=>{
-      if(listenMode===listen)return;
-      listenMode=listen;writingQuote='';returnDraft=false;pos.reveal=false;showTranslation=false;sheetWanted=false;notice='';speedOpen=false;
-      stopSpeech();stopNarration();playerState='idle';continuous=false;save();void render();
-    };
-    on('reading-mode',()=>switchMode(false));on('listening-mode',()=>switchMode(true));
     on('read-aloud',()=>void studySpeak(paragraph,null,'status'));
     on('translate',async e=>{
       const b=e.currentTarget, target=$('#weekly-translation',app);
@@ -774,12 +818,14 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
       }
       target.hidden=!target.hidden;showTranslation=!target.hidden;b.setAttribute('aria-expanded',String(showTranslation));
     });
-    const selectionButton=$('#weekly-selection',app);
-    function selectionState(){const s=getSelection(),el=$('#weekly-passage',app);selectionButton.hidden=!(s?.rangeCount&&el?.contains(s.anchorNode)&&s.toString().trim());}
-    $('#weekly-passage',app).addEventListener('pointerup',()=>setTimeout(selectionState,30));
-    $('#weekly-passage',app).addEventListener('keyup',selectionState);
-    document.addEventListener('selectionchange',selectionState,{signal:selectionAbort.signal});
-    selectionButton.onpointerdown=e=>e.preventDefault();
+    const base=single?p.sentences.slice(0,pos.sentence).reduce((a,s)=>a+s.length+1,0):0;
+    bindSelection(app,'#weekly-passage',{signal:selectionAbort.signal,pinned:x=>pinned(id,x.quote,base+x.start),action:(tab,x)=>{
+      if(tab==='pin'){if(togglePin(id,x.quote,base+x.start))void render();return;}
+      usePhrase(x?.quote||paragraph,null,base+(x?.start||0),tab);
+    }});
+    app.querySelectorAll('[data-personal]').forEach(b=>b.onclick=()=>{
+      const x=pins(id)[+b.dataset.personal];usePhrase(x.quote,b,x.start,isWeeklyPhrase(p.text,x.quote)?'meaning':'detail');
+    });
     on('words',e=>{const b=e.target.closest('[data-word]');if(b)usePhrase(focus.phrases[+b.dataset.word].quote,b,focus.phrases[+b.dataset.word].start);});
     for(const [control, target] of [['rewind','prev'],['forward','next']]){
       $('#weekly-'+control,app).disabled=$('#weekly-'+target,app).disabled||(control==='forward'&&last);
@@ -790,7 +836,6 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
       refreshLesson=()=>{};refreshPassage=()=>{};
       void offline.open();
     });
-    on('read', () => openReader());
     on('chapter', e => change(Number(e.target.value)), 'change');
     on('prev', () => single && pos.sentence > 0 ? change(pos.index, pos.sentence - 1) :
       change(pos.index - 1, single ? (episode.paragraphs[pos.index - 1]?.sentences.length || 1) - 1 : 0));
@@ -801,7 +846,8 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
       change(pos.index, pos.sentence);
     });
     on('understood', () => { understood[understoodKey] = !understood[understoodKey]; save(); stopNarration(); playerState = 'idle'; continuous = false; void render(); });
-    on('transcript', e => { if(listenMode){pos.reveal = e.target.open; save();} }, 'toggle');
+    on('transcript', e => { if(listenMode&&isCurrent(token)){pos.reveal = e.target.open;e.target.querySelector('summary').textContent=pos.reveal?'收起原文':'揭晓原文';save();} }, 'toggle');
+    on('study-words',()=>{stopNarration();stopSpeech();continuous=false;playerState='idle';listenMode=false;reading=false;lastReadFull=false;studyingAfterListen=true;notice='';void render();});
     for(const [id,loop] of [['once',false],['loop',true]])on(id,()=>{
       pos.loop=loop;save();
       $('#weekly-once',app).setAttribute('aria-pressed',String(!loop));
@@ -871,7 +917,7 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
     function startLesson(quote) {
       const lessonId = lessonKey(quote);
       const sentence = selectedSentence(quote);
-      if (!sentence || lessonRequests.get(lessonId)?.pending) return;
+      if (!sentence || !isWeeklyPhrase(p.text,quote) || lessonRequests.get(lessonId)?.pending) return;
       if(navigator.onLine===false){showLesson();return;}
       lessonRequests.set(lessonId, { pending: true });
       pendingLessons++;
@@ -888,7 +934,7 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
     function showLesson() {
       if (!isCurrent(token)||!sheetWanted) return;
       const panel = $('#weekly-lesson', app);
-      if (!selected || (termOffset(p.text,selected)<0 && !isWeeklyPhrase(p.text,selected))) { panel.close(); return; }
+      if (!selected || !p.text.includes(selected)) { panel.close(); return; }
       const quote = selected, lessonId = lessonKey(quote);
       const prior=state.lessons[lessonId];
       const card=analysis?.terms.find(v=>v.quote===quote);
@@ -918,7 +964,7 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
         <button type="button" class="reader-icon" id="weekly-lesson-close" aria-label="关闭词组学习">${glyph('close')}</button></div>
         ${meaning&&tab!=='practice'?`<p class="drawer-gloss">${esc(meaning)}</p>`:''}
         ${tab==='meaning'&&pattern?`<p class="weekly-note">可迁移用法：${esc(pattern)}</p>`:''}
-        <nav class="reader-modes drawer-tabs" aria-label="词组学习内容">${[['meaning','释义'],['detail','详细讲解'],['practice','练习']].map(([v,t])=>`<button data-tab="${v}" aria-pressed="${v===tab}">${t}</button>`).join('')}</nav></header>
+        <nav class="reader-modes drawer-tabs" aria-label="词组学习内容">${[['meaning','释义'],['detail','讲解与追问'],['practice','练习']].filter(([v])=>v==='detail'||isWeeklyPhrase(p.text,quote)).map(([v,t])=>`<button data-tab="${v}" aria-pressed="${v===tab}">${t}</button>`).join('')}</nav></header>
         <div class="drawer-scroll"><div id="weekly-lesson-notes" ${tab!=='meaning' ? 'hidden' : ''}>
         ${card?`<p lang="en" class="weekly-note">${esc(card.ipa)}</p>`:''}
         ${lesson ? `
@@ -956,19 +1002,21 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
       panel.querySelectorAll('.drawer-tabs button').forEach(b=>b.onclick=()=>{
         if(sheetTab===b.dataset.tab)return;
         if(sheetTab==='practice')explanationViews.set('hint:'+lessonId,true);sheetTab=b.dataset.tab;showLesson();
+        if(sheetTab==='meaning'&&!meaning&&!lesson&&!pending)startLesson(quote);
       });
       panel.oncancel=e=>{e.preventDefault();closeDrawer();};
       panel.onclick=e=>{if(e.target===panel && e.clientY<panel.getBoundingClientRect().top)closeDrawer();};
       on('copy',async()=>{try{await navigator.clipboard.writeText(quote);toast('已复制');}catch{toast('请长按词组复制');}});
       const offlineMissing=!lesson&&(navigator.onLine===false || pending?.error?.kind==='network' || pending?.error instanceof TypeError);
       const detail = $('.weekly-detail',panel);
-      const sentence = selectedSentence(quote);
-      if (sentence && tab==='detail') mountExplanation(detail,{id:lessonId, quote, sentence, context:{paragraph:p.sentences,sentenceIndex:phraseLocation(p,offsetFor(quote))?.i??p.sentences.indexOf(sentence),offset:phraseLocation(p,offsetFor(quote))?.offset??sentence.indexOf(quote)},gloss:meaning,onRevision:()=>{if(pos.exercises[lessonId]){pos.exercises[lessonId].stale=true;save()}void render()},records:state.explanations, embedded:true,
+      const loc=phraseLocation(p,offsetFor(quote)),same=loc&&p.sentences[loc.i].slice(loc.offset,loc.offset+quote.length)===quote;
+      const sentence=same?p.sentences[loc.i]:p.text;
+      if (sentence && tab==='detail') mountExplanation(detail,{id:lessonId, quote, sentence, context:{paragraph:same?p.sentences:[p.text],sentenceIndex:same?loc.i:0,offset:same?loc.offset:offsetFor(quote)},gloss:meaning,onRevision:()=>{if(pos.exercises[lessonId]){pos.exercises[lessonId].stale=true;save()}void render()},records:state.explanations, embedded:true,
         views:explanationViews, save, busy:explanationTasks,
         send:body=>nativeWeeklyReading ? nativeWeeklyExplanation(body) : request('explanation',post(body)),
         showError:error=>showStatus('detail-status',error)});
       else detail.hidden = true;
-      showStatus('lesson-status', offlineMissing?'本机还没有这个词的解析。联网后可准备本段。':pending?.error || (pending?.pending ? '正在准备词组练习…' : ''));
+      showStatus('lesson-status', offlineMissing?'本机还没有这个词的解析。联网后可准备本段。':pending?.error || (pending?.pending ? '正在查询原文释义…' : ''));
       if(!lesson&&!pending?.pending){
         const retry=$('#weekly-lesson-retry',app);if(retry&&(offlineMissing||tab==='practice'))retry.hidden=true;if(tab==='practice'&&!reliable)showStatus('lesson-status','这个选区不能可靠挖空，可以自己造句。');
       }
@@ -1019,17 +1067,17 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
         for(let i=phrases.length-1;i>=0;i--){const at=termOffset(paragraph,phrases[i].quote);if(at<start+selected.length&&at+phrases[i].quote.length>start)phrases.splice(i,1);}
         phrases.push({quote:selected,start});
       }
-      el.innerHTML=highlighted(paragraph,phrases);
+      el.innerHTML=highlighted(paragraph,phrases,pins(id).filter(x=>x.start>=base&&x.start+x.quote.length<=base+paragraph.length).map(x=>({...x,start:x.start-base})));
       el.querySelectorAll('[data-phrase]').forEach(mark=>mark.classList.toggle('chosen',mark.textContent===selected&&(single||+mark.dataset.start===offsetFor(selected))));
     }
-    function usePhrase(value,origin,start) {
+    function usePhrase(value,origin,start,tab=isWeeklyPhrase(p.text,value)?'meaning':'detail') {
       pos.selectedAt=Number.isInteger(start)?start:termOffset(p.text,value);remember(id,value,focus.phrases.find(v=>v.quote===value)?.meaning,pos.selectedAt);
       selected = pos.selected = value;
-      sheetWanted=true;sheetTab='meaning';markSelection();returnFocus=origin?.isConnected?origin:[...$('#weekly-passage',app).querySelectorAll('[data-phrase]')].find(n=>n.textContent===value);
+      sheetWanted=true;sheetTab=tab;markSelection();returnFocus=origin?.isConnected?origin:[...$('#weekly-passage',app).querySelectorAll('[data-phrase]')].find(n=>n.textContent===value);
       pos.reveal = true;
       save();
       showLesson();
-      if(!analysis?.terms.some(x=>x.quote===value)&&!focus.phrases.find(x=>x.quote===value)?.meaning&&!state.lessons[lessonKey(value)]&&!lessonRequests.has(lessonKey(value)))startLesson(value);
+      if(tab==='meaning'&&!analysis?.terms.some(x=>x.quote===value)&&!focus.phrases.find(x=>x.quote===value)?.meaning&&!state.lessons[lessonKey(value)]&&!lessonRequests.has(lessonKey(value)))startLesson(value);
     }
     function openPhrase(e) {
       const marker = e.target.closest('[data-phrase]');
@@ -1037,13 +1085,7 @@ export async function viewWeeklyReading(app, article, review=false,anchor=[]) {
     }
     on('passage', openPhrase);
     on('passage', e => { if (e.key === 'Enter' || e.key === ' ') openPhrase(e); }, 'keydown');
-    on('selection', () => {
-      const value = getSelection()?.toString().trim() || '';
-      if (!getSelection().rangeCount||!$('#weekly-passage',app).contains(getSelection().getRangeAt(0).commonAncestorContainer)||!isWeeklyPhrase(p.text, value)) { toast('请在原文中选中一个词或短语（最多 7 个词）'); return; }
-      const range=getSelection().getRangeAt(0),el=$('#weekly-passage',app);if(!el.contains(range.commonAncestorContainer)){toast('请选择同一英文段内的文字');return}
-      const before=range.cloneRange();before.selectNodeContents(el);before.setEnd(range.startContainer,range.startOffset);usePhrase(value,null,before.toString().length+range.toString().indexOf(value)+(single?p.sentences.slice(0,pos.sentence).reduce((a,s)=>a+s.length+1,0):0));
-    });
-    markSelection();if(sheetWanted){showLesson();if(sheetTab==='meaning'&&selected&&!focus.phrases.some(x=>x.quote===selected)&&!state.lessons[lessonKey(selected)]&&!lessonRequests.has(lessonKey(selected)))startLesson(selected);}
+    markSelection();if(sheetWanted){showLesson();if(sheetTab==='meaning'&&selected&&!analysis?.terms.some(x=>x.quote===selected)&&!focus.phrases.some(x=>x.quote===selected&&x.meaning)&&!state.lessons[lessonKey(selected)]&&!lessonRequests.has(lessonKey(selected)))startLesson(selected);}
     let focusSource = state.focus[id] ?? p.focus;
     refreshPassage = () => {
       if (!isCurrent(token)) return;

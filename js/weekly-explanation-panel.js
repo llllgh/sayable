@@ -43,23 +43,24 @@ export function mountExplanation(panel, { id, quote, sentence, context, gloss, o
       </button>
       <div id="weekly-detail-body" ${view.open ? '' : 'hidden'}>
         ${entry ? `
-          <div class="weekly-detail-text" aria-label="已保存的详细讲解">${prose(entry.text.split('\n')[0])}${entry.text.includes('\n')?'<details><summary>展开讲解</summary>'+prose(entry.text.split('\n').slice(1).join('\n'))+'</details>':''}</div>
+          ${entry.history[0]?.answer===entry.text?'':`<div class="weekly-detail-text" aria-label="已保存的详细讲解">${prose(entry.text.split('\n')[0])}${entry.text.includes('\n')?'<details><summary>展开讲解</summary>'+prose(entry.text.split('\n').slice(1).join('\n'))+'</details>':''}</div>`}
           ${entry.history.length ? `<details class="weekly-detail-history" ${view.historyOpen?'open':''}>
             <summary>追问记录 · ${entry.history.length}</summary>
             ${entry.history.map(turn => `<div class="detail-turn"><p class="detail-question">${esc(turn.question)}</p><div class="weekly-detail-text">${prose(turn.answer)}</div></div>`).join('')}
           </details>` : ''}
           ${view.proposal?`<section class="revision-preview"><h4>确认更新短释义</h4><p>原：${esc(entry.revision?.meaning||gloss||'未保存')}</p><p>新：${esc(view.proposal.reply.meaning)}</p><blockquote>${esc(view.proposal.reply.evidence)}</blockquote><button class="btn btn-pri" data-confirm-revision>采用新版</button><button class="btn-text" data-drop-revision>保留旧版</button></section>`:''}
+          ` : `<button type="button" data-retry class="btn-text" ${pending?'disabled':''}>解释所选原文</button>`}
           <form class="weekly-detail-form" ${view.proposal?'hidden':''}>
-            <label for="weekly-detail-question">继续追问 · 仅发送本段和最近问答</label>
+            <label for="weekly-detail-question">${entry?'继续追问':'针对原文提问'}</label>
             <textarea id="weekly-detail-question" rows="2" maxlength="${maxQuestion}" placeholder="例如：这里为什么不用 the？" ${pending?'disabled':''}>${esc(view.draft)}</textarea>
             <div class="weekly-actions">
               <button type="button" data-dictate aria-pressed="false" class="btn-text" ${pending?'disabled':''}>语音输入</button>
               <button type="submit" class="btn btn-pri" ${pending?'disabled':''}>发送</button>
             </div>
             <p data-voice-status class="weekly-note" role="status"></p>
-            ${entry.revision?'<button type="button" data-undo class="btn-text">撤销上次修订</button>':''}
-            ${entry.history.length ? `<button type="button" data-revise class="btn-text revise-entry" ${pending?'disabled':''}>将追问内容更新到释义</button>` : ''}
-          </form>` : !pending && view.error ? '<button type="button" data-retry class="btn btn-ghost">重试生成</button>' : ''}
+            ${entry?.revision?'<button type="button" data-undo class="btn-text">撤销上次修订</button>':''}
+            ${entry?.history.length ? `<button type="button" data-revise class="btn-text revise-entry" ${pending?'disabled':''}>将追问内容更新到释义</button>` : ''}
+          </form>
         <p id="weekly-detail-status" class="weekly-note" role="status">${esc(pending ? view.waiting || '正在生成…' : view.notice || '')}</p>
       </div>`;
     panel.querySelector('[data-toggle]').onclick = () => {
@@ -87,7 +88,7 @@ export function mountExplanation(panel, { id, quote, sentence, context, gloss, o
         event.preventDefault();
         if (field.readOnly) return;
         const question = field.value.trim();
-        if (question) void run(wantsExplanationRevision(question) ? 'revise' : 'ask',question);
+        if (question) void run(entry && wantsExplanationRevision(question) ? 'revise' : 'ask',question);
         else field.focus();
       };
     }
@@ -107,7 +108,7 @@ export function mountExplanation(panel, { id, quote, sentence, context, gloss, o
       if(records[id]!==before)return;
       if(mode==='revise'){if(panel.isConnected)view.proposal={before,reply};return}
       const next = mode === 'ask'
-        ? { ...before, history:[...before.history,{question, answer:text}] }
+        ? { text:before?.text||text, ...before, history:[...(before?.history||[]),{question, answer:text}] }
         : {text,history:before?.history||[]};
       if(!saveEntry(records,id,before,next,save))return;
 
@@ -123,6 +124,5 @@ export function mountExplanation(panel, { id, quote, sentence, context, gloss, o
     }
   }
   view.refresh = () => { if (panel.isConnected) render(); };
-  if(embedded&&!records[id]&&!busy.has(id)&&!view.error)void run('explain');
-  else render();
+  render();
 }

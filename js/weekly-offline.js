@@ -9,7 +9,7 @@ import {weeklyConfig} from './weekly-config.js';
 import {mergeBackgroundUsage} from './reading-usage.js';
 
 // Selection uses article positions; file ownership, billing and verification use text hashes.
-export function offlinePanel({app,episode,articleId,pos,focus,save,inspect,generate,analyse,pricing,native,alive,back,jump,signal}) {
+export function offlinePanel({app,episode,articleId,pos,focus,blind=()=>false,save,inspect,generate,analyse,pricing,native,alive,back,jump,signal}) {
   const selected=new Set((pos.offlineSelection ?? [pos.index]).filter(i=>episode.paragraphs[i]));
   const failures=pos.offlineFailures ??= {};
   const textErrors=pos.studyFailures ??= {};
@@ -50,8 +50,7 @@ export function offlinePanel({app,episode,articleId,pos,focus,save,inspect,gener
     const status=r.status==='ready' ? offlineLabel+(r.meta?.cuts?.length!==r.p.sentences.length+1?' · 仅整段':'')
       : r.status==='pending'?'上次生成待恢复':r.status==='mismatch'?'录音已保留 · 未通过核对':failures[r.id] ? (r.status==='verify'?'待核对':'未就绪') : r.status==='verify'?'已下载 · 待核对':'未生成';
     return `<div class="offline-row"><label><input type="checkbox" data-pick="${r.index}" ${selected.has(r.index)?'checked':''} ${busy()?'disabled':''}>
-      <span><b>${listId(r.index)}</b> <small>旁白：${status} · 解析：${r.textReady?'已就绪':r.analysis?.incomplete?'待补解析':r.analysis?'待补发音':'未准备'}</small><span lang="en">${esc(en)}</span>
-      <span lang="zh-CN">${zh?(!brief && !data?.point?'原段译文：':'')+esc(zh):'英文原文节选 · 尚无中文大意'}</span></span></label>
+      <span><b>${listId(r.index)}</b> <small>旁白：${status} · 解析：${r.textReady?'已就绪':r.analysis?.incomplete?'待补解析':r.analysis?'待补发音':'未准备'}</small>${blind()?'':'<span lang="en">'+esc(en)+'</span><span lang="zh-CN">'+(zh?(!brief && !data?.point?'原段译文：':'')+esc(zh):'英文原文节选 · 尚无中文大意')+'</span>'}</span></label>
       ${r.status==='mismatch'?'<p class="weekly-note">转写与原文有差异。可先核对已有录音，无需重新生成。</p>':failures[r.id] && r.status!=='ready'?'<p class="weekly-note">'+esc(failures[r.id])+'</p>':''}
       ${textErrors[r.id] && !r.textReady?'<p class="weekly-note">'+esc(textErrors[r.id])+'</p>':''}
       ${r.status==='mismatch'&&!busy()?'<button class="btn-text" data-verify="'+r.index+'">重新核对 · 仅转写计费</button> <button class="btn-text" data-regenerate="'+r.index+'">重新生成旁白 · 计费</button>':''}

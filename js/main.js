@@ -7,6 +7,7 @@ import { bookshelf, importArticle } from './bookshelf.js';
 import { storageView } from './reading-storage-view.js';
 import { leaveWeeklyReading, viewWeeklyReading } from './weekly-reading.js';
 import { initializeReadingPlatform } from './reading-platform.js';
+import {chooseEntry,entryPreference} from './study-entry.js';
 import { Capacitor } from '@capacitor/core';
 
 async function start() {
@@ -61,7 +62,12 @@ async function renderRoute() {
       await editArticle(article.id, {opened: Date.now()});
       if (!active()) return;
       app.dataset.route = 'weekly';
-      return viewWeeklyReading(app, article,route.endsWith('/review'),route.split('/').slice(2));
+      const anchor=route.split('/').slice(2),review=anchor[0]==='review';
+      const open=method=>active()&&viewWeeklyReading(app,article,review,anchor,method);
+      if(review||anchor[0]==='at')return open('target');
+      const method=entryPreference();
+      if(method==='ask')return chooseEntry(app,article.title,m=>Promise.resolve(open(m)).catch(e=>{if(active())app.textContent='无法打开文章：'+e.message}));
+      return open(method);
     }
   }
   history.replaceState(null, '', '#home');

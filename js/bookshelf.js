@@ -1,6 +1,7 @@
 import { $, esc, toast, openSheet, closeSheet } from './ui.js';
 import { addArticle, archiveSelection, editArticle, listArticles, readingState, persistReading } from './reading-library.js';
 import { selectArticles } from './article-selection.js';
+import {entrySetting,bindEntrySetting} from './study-entry.js';
 import {fetchSource,sourceURL,downloadOriginals} from './reading-source.js';
 import {addSourceArticle,articleById} from './reading-library.js';
 import {weeklyHash} from './weekly-source.js';
@@ -22,12 +23,14 @@ export async function bookshelf(app, active, archive = false) {
   const due=articles.filter(a=>!a.archived).flatMap(a=>Object.entries(readingState().progress?.[a.id]?.reviewCards||{}).filter(([,c])=>c.due&&c.due<=localDay()&&!c.paused&&(!c.lastDay||c.lastDay<localDay())).map(([key,card])=>({a,key,card}))).sort((a,b)=>a.card.due.localeCompare(b.card.due)).slice(0,3);
   app.innerHTML = `<section class="view bookshelf">
     <header class="shelf-head"><h1>${archive ? '已归档' : '我的精读'}</h1>${archive ? '<a class="btn-text" href="#home">返回书架</a>' : current ? '<a class="btn btn-ghost" href="#import">＋ 导入文章</a>' : ''}</header>
+    ${!archive?entrySetting():''}
     ${!archive&&due.length?`<button id="review-due" class="btn btn-ghost">复习 ${due.length} 条 ›</button>`:''}
     ${!archive && current ? `<section class="shelf-current"><p class="weekly-eyebrow">最近阅读</p><h2>${esc(current.title)}</h2><p>${position(current)}</p><a class="btn btn-pri" href="${bookLink(current)+(readingState().progress?.[current.id]?.completedAt?'/review':'')}">${readingState().progress?.[current.id]?.completedAt?'回顾这篇':'继续精读'} →</a> <button class="btn-text" data-manage="${current.id}">管理</button></section>` : ''}
     ${!archive && !current ? `<section class="shelf-current"><h2>${articles.length ? '文章已归档' : '从第一篇文章开始'}</h2>${articles.length?'<p>学习记录仍保存在归档中。</p><a class="btn btn-pri" href="#archive">从归档恢复</a> <a class="btn-text" href="#import">导入新文章</a>':'<p>粘贴英文或双语原文，也可以先读一篇短样文。</p><a class="btn btn-pri" href="#import">导入文章</a> <button id="sample-read" class="btn-text">试读样文</button>'}</section>` : ''}
     <div class="shelf-head" ${!archive&&rows.length<=1&&!articles.some(a=>a.archived)?'hidden':''}><h2>${archive ? '归档文章' : '文章书架'} <small>${rows.length}</small></h2><div class="weekly-actions">${!archive && articles.some(a=>a.archived) ? '<a class="btn-text" href="#archive">查看归档</a>' : ''}${rows.length>1?'<button class="btn-text" data-multi>多选</button>':''}</div></div>
     ${rows.filter(a=>archive||a!==current).map(a => `<div class="shelf-row">${archive ? '<div>' : '<a href="'+bookLink(a)+'">'}<strong>${esc(a.title)}</strong><small>${position(a)}</small>${archive ? '</div>' : '</a>'}<button class="btn-text" data-manage="${a.id}" aria-label="管理：${esc(a.title)}">管理</button></div>`).join('')}
     ${archive && !rows.length ? '<p class="weekly-note">暂无归档文章。</p>' : ''}</section>`;
+  bindEntrySetting(app);
   function drill(n=0){
     if(n>=due.length){closeSheet();void bookshelf(app,active,archive);return}
     const {a,key,card}=due[n];let hinted=false;
