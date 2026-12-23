@@ -3,7 +3,8 @@ import { App } from '@capacitor/app';
 import { Keyboard, KeyboardResize } from '@capacitor/keyboard';
 import { consumeSharedText } from '../src/platform/share-inbox';
 import { rescheduleRecallNotifications } from '../src/platform/notifications';
-import { addArticle } from './reading-library.js';
+import { addArticle,readingState,persistReading } from './reading-library.js';
+import { sourceURL } from './reading-source.js';
 import { closeSheet, toast } from './ui.js';
 
 export async function initializeReadingPlatform() {
@@ -22,7 +23,7 @@ export async function initializeReadingPlatform() {
     const cancelSelection=document.querySelector('[data-selection-cancel]');
     if (cancelSelection) { cancelSelection.click(); return; }
     if (['#usage','#storage','#profile'].includes(location.hash)) { location.hash='me'; return; }
-    const readerBack = document.querySelector('#weekly-reader-back');
+    const readerBack = document.querySelector('.weekly-reader #weekly-reader-back');
     const offlineBack=document.querySelector('#offline-back');
     if(offlineBack){offlineBack.click();return;}
     if (readerBack) readerBack.click();
@@ -35,6 +36,8 @@ export async function initializeReadingPlatform() {
   async function shares() {
     let count = 0;
     for (const item of await consumeSharedText()) {
+      const link=(item.text.match(/https:\/\/[^\s<>]+/g)||[]).map(sourceURL).find(Boolean);
+      if(link){readingState().importDraft=link;persistReading();if(location.hash==='#import')window.dispatchEvent(new Event('hashchange'));else location.hash='import';continue;}
       try { await addArticle(item.text); count++; }
       catch(e) { if(/^https?:\/\/\S+$/i.test(item.text.trim())) location.hash='import'; toast('分享内容未导入：' + e.message); }
     }

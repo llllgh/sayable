@@ -1,6 +1,10 @@
 import { $, esc, toast, openSheet, closeSheet } from './ui.js';
 import { addArticle, archiveSelection, editArticle, listArticles, readingState, persistReading } from './reading-library.js';
 import { selectArticles } from './article-selection.js';
+import {fetchSource,sourceURL,downloadOriginals} from './reading-source.js';
+import {addSourceArticle,articleById} from './reading-library.js';
+import {weeklyHash} from './weekly-source.js';
+import {withAudioWrite} from './reading-space.js';
 import { manageSelectedContent } from './reading-storage-view.js';
 import {localDay,reviewAfter,confirmedMeaning} from './work-english.js';
 import { plainOutline,titleCandidates,parseWeeklySource,readWeeklySourceFile } from './weekly-source.js';
@@ -65,19 +69,22 @@ export async function bookshelf(app, active, archive = false) {
 export function importArticle(app, active) {
   const state = readingState();
   app.innerHTML = `<section class="view weekly-reading"><a href="#home" class="btn-text">← 书架</a><h1>导入文章</h1>
-    <form class="weekly-import"><label for="weekly-source">文章原文</label><textarea id="weekly-source" rows="10" placeholder="粘贴英文或双语文章" required></textarea>
+    <form class="weekly-import"><label for="weekly-source">文章链接或原文</label><textarea id="weekly-source" rows="6" placeholder="粘贴 OpenAI Cookbook、Anthropic Research 链接，或粘贴文章原文" required></textarea>
     <div id="import-preview" aria-live="polite"></div><div class="weekly-actions"><button class="btn btn-pri">加入书架</button><button type="button" class="btn btn-ghost" id="file-open">选择文件</button><input hidden type="file" accept=".txt,.md,text/plain,text/markdown"></div>
     <p class="weekly-note">支持 TXT、Markdown，每篇最多 500,000 字符。</p><p role="status"></p></form></section>`;
   const field = $('textarea', app), file = $('[type=file]', app), status = $('[role=status]', app);
   let filename = '', revision = 0;
-  field.value = state.importDraft || '';
+  field.value = state.importDraft || '';let fetched=null;
   function draft() {
     state.importDraft = field.value;
     try { persistReading(); } catch { status.textContent = '草稿未保存；仍可直接加入书架。'; }
   }
   let timer,override,lineBreaks=false;
   const options=()=>({...override,lineBreaks});
-  const preview=()=>{const host=$('#import-preview',app);if(!host)return;host.replaceChildren();if(!field.value.trim()||field.value.length>500000)return;
+  const preview=()=>{const host=$('#import-preview',app);if(!host)return;host.replaceChildren();
+    const url=sourceURL(field.value.trim()),btn=$('.weekly-import .btn-pri',app);btn.textContent=url?'预览链接':'加入书架';
+    if(url){host.textContent='将保存文章和原文媒体，供离线阅读。';return;}
+    if(!field.value.trim()||field.value.length>500000)return;
     const layout=override||plainOutline(field.value),candidates=titleCandidates(field.value.trim());
     const p=parseWeeklySource(field.value,{...layout,lineBreaks}),sections=p.reader.blocks.filter(x=>x.kind==='heading');
     host.innerHTML='<strong>'+esc(p.title)+'</strong><details><summary>导入预览 · '+sections.length+' 节 · '+p.paragraphs.length+' 个练习段</summary>'+sections.map(s=>'<p>'+esc(s.text||s.translation)+'</p>').join('')+p.paragraphs.slice(0,1).map(x=>'<p>'+esc(x.text)+'</p>').join('')+'</details>'+(candidates.length?'<details><summary>调整纯文本结构</summary><label><input type="checkbox" data-lines '+(lineBreaks?'checked':'')+'>按原换行分段</label>'+candidates.map(v=>'<label>'+esc(v.text)+' <select data-role="'+v.i+'">'+[['body','正文'],['title','篇名'],['section','节标题']].map(([k,s])=>'<option value="'+k+'" '+((layout.titleLine===v.i?'title':layout.titles.includes(v.i)?'section':'body')===k?'selected':'')+'>'+s+'</option>').join('')+'</select></label>').join('')+'</details>':'');
@@ -85,7 +92,7 @@ export function importArticle(app, active) {
       const i=Number(el.dataset.role);override={titleLine:el.value==='title'?i:layout.titleLine===i?-1:layout.titleLine,titles:layout.titles.filter(x=>x!==i)};
       if(el.value==='section')override.titles.push(i);
     }preview();host.querySelector('details:last-child').open=true};};
-  preview();field.oninput = () => { revision++; filename = '';override=undefined;lineBreaks=false; draft();clearTimeout(timer);timer=setTimeout(preview,240); };
+  preview();field.oninput = () => { revision++; fetched=null;filename = '';override=undefined;lineBreaks=false; draft();clearTimeout(timer);timer=setTimeout(preview,240); };
   $('#file-open', app).onclick = () => file.click();
   file.onchange = async () => {
     const selected = file.files[0], ticket = ++revision;
@@ -97,9 +104,26 @@ export function importArticle(app, active) {
     e.preventDefault(); const button = $('button', e.currentTarget); if (button.disabled) return;
     button.disabled = true; revision++;
     try {
-      const a = await addArticle(field.value, filename,options());
+      clearTimeout(timer);
+      const url=sourceURL(field.value.trim());let a;
+      if(url){
+        field.readOnly=true;$('#file-open',app).disabled=true;
+        const existing=await articleById(await weeklyHash(url));
+        if(existing){await editArticle(existing.id,{opened:Date.now(),archived:false});a=existing;}
+        else if(fetched?.source.url!==url){
+          status.textContent='正在读取原文…';fetched=await fetchSource(url);if(!active())return;
+          $('#import-preview',app).textContent=fetched.title+' · '+parseWeeklySource(fetched.raw,{titles:[]}).paragraphs.length+' 段 · '+fetched.source.assets.length+' 个媒体';
+          button.textContent='加入书架并保存媒体';status.textContent='';button.disabled=false;return;
+        }else{
+          a=await withAudioWrite(async()=>{const book=await addSourceArticle(fetched);
+            const result=await downloadOriginals(book,m=>{status.textContent=m});
+            if(result.errors.length)toast('正文已保存；'+result.errors.length+' 个媒体待补下载');return book;
+          },{narration:false});
+        }
+      }else a=await addArticle(field.value, filename,options());
       if (!active()) return;
       state.importDraft = ''; persistReading(); location.hash = bookLink(a);
     } catch(e) { status.textContent = e.message || '文章保存失败'; button.disabled = false; }
+    finally{field.readOnly=false;$('#file-open',app)&&($('#file-open',app).disabled=false);}
   };
 }

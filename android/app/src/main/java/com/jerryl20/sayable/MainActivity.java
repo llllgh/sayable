@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NarrationPreparePlugin.class);
         registerPlugin(StudyToolsPlugin.class);
         registerPlugin(ShareInboxPlugin.class);
+        registerPlugin(ReadingSourcePlugin.class);
         registerPlugin(RecallNotificationsPlugin.class);
         super.onCreate(savedInstanceState);
     }

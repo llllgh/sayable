@@ -25,6 +25,11 @@ export async function addArticle(raw, filename = '',layout={}) {
   const prior = await get(metaKey, db);
   return saveStructure(raw,id,filename,layout,prior,false);
 }
+export async function addSourceArticle({raw,source}){
+  const id=await weeklyHash(source.url),prior=await articleById(id);
+  if(prior){await editArticle(id,{archived:false,opened:Date.now()});return prior;}
+  return saveStructure(raw,id,'',{titles:[]},{source,title:parseWeeklySource(raw,{titles:[]}).title,structureVersion:2},false);
+}
 async function saveStructure(raw,id,filename,requested,prior,opening) {
   const oldLayout={titles:[],...prior?.layout};
   const preserve=prior && (prior.structureVersion || oldLayout.titles?.length || oldLayout.lineBreaks);
@@ -114,14 +119,17 @@ export function recordsToRemove(articles, scope, state = readingState()) {
       .filter(k=>/^v[12]:/.test(k) && exclusive.has(k.split(':')[1])).map(k=>[group,k]))
   ].filter(([group,k])=>Object.hasOwn(state[group] || {},k));
 }
-export async function removeArticle(articles, scope) {
+export async function removeArticle(articles, scope, keepText=false) {
   const ids=selectionIds(scope);
   const state=readingState(), records=recordsToRemove(articles,ids,state);
   const saved=records.map(([g,k])=>[g,k,state[g][k]]);
   for(const [g,k] of records) delete state[g][k];
+  if(keepText)for(const [g,k,v] of saved)if(g==='progress'){
+    state[g][k]=Object.fromEntries(['index','anchor','readerAnchor','sentence','mode','completedAt'].filter(f=>v[f]!==undefined).map(f=>[f,v[f]]));
+  }
   try {
     persistReading();
-    await delMany([...ids.flatMap(id=>['meta:'+id,'text:'+id]),...exclusiveHashes(articles,ids).map(h=>'study:'+h)],db);
+    await delMany([...(keepText?[]:ids.flatMap(id=>['meta:'+id,'text:'+id])),...exclusiveHashes(articles,ids).map(h=>'study:'+h)],db);
   } catch(e) {
     for(const [g,k,v] of saved) state[g][k]=v;
     persistReading();

@@ -9,6 +9,15 @@ vi.mock('idb-keyval', () => ({
   update: (k,fn) => records.set(k,fn(records.get(k))),
 }));
 const raw = '# Currents\n\nWarm water travels north.\n\nCold water sinks.';
+it('reopens a URL snapshot and drops annotations without deleting the source or reading position',async()=>{
+  const {addSourceArticle,removeArticle,articleById,readingState}=await import('../js/reading-library.js');
+  const source={url:'https://www.anthropic.com/research/example',assets:[],extras:[]};
+  const book=await addSourceArticle({raw,source});readingState().progress={[book.id]:{index:1,personalMarks:{x:['saved']}}};
+  await addSourceArticle({raw:raw+'\n\nA later revision.',source});
+  expect((await articleById(book.id)).raw).toBe(raw);
+  await removeArticle([{...book,hashes:[]}],book.id,true);
+  expect(await articleById(book.id)).toMatchObject({raw,source});expect(readingState().progress[book.id]).toEqual({index:1});
+});
 it('repairs a legacy TXT on opening, remapping saved positions to unchanged body text',async()=>{
   const {articleById,readingState,addArticle,editArticle}=await import('../js/reading-library.js');
   const source='Ocean Notes\n\nFirst layer\n\nWater moves. Ice melts.\n\nSecond layer\n\nWater sinks.';
