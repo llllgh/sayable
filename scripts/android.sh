@@ -39,6 +39,7 @@ case "${1:-debug}" in
     : "${ANDROID_RELEASE_KEY_ALIAS:?Set Android release signing values in .env}"
     : "${ANDROID_RELEASE_KEY_PASSWORD:?Set Android release signing values in .env}"
     (cd android && ./gradlew assembleRelease)
+    python3 scripts/verify-apk-assets.py android/app/build/outputs/apk/release/app-release.apk
     adb install -r android/app/build/outputs/apk/release/app-release.apk
     ;;
   release)
@@ -47,6 +48,7 @@ case "${1:-debug}" in
     : "${ANDROID_RELEASE_KEY_ALIAS:?Set Android release signing values in .env}"
     : "${ANDROID_RELEASE_KEY_PASSWORD:?Set Android release signing values in .env}"
     (cd android && ./gradlew assembleRelease)
+    python3 scripts/verify-apk-assets.py android/app/build/outputs/apk/release/app-release.apk
     echo "APK: $ROOT_DIR/android/app/build/outputs/apk/release/app-release.apk"
     ;;
   *)
