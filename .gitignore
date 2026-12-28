@@ -27,7 +27,17 @@ android/app/build/
 
 # Private reading material and locally generated media
 .locue-weekly/
+/.uploads/
 /docs/sample.txt
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.mp3
+*.wav
+*.mp4
+*.webm
+*.mov
 
 # Disposable walkthroughs, screenshots and test exports
 /artifacts/
@@ -35,10 +45,14 @@ android/app/build/
 /screenshots/
 /test-results/
 /playwright-report/
+/blob-report/
+*-actual.png
+*-diff.png
 # docs contains only maintained product and engineering documents.
 /docs/*
 !/docs/PRD.md
 !/docs/ENGINEERING.md
+!/docs/DESIGN.md
 *.apk
 *.aab
 *.log

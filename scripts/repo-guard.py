@@ -38,12 +38,16 @@ def env_values():
     return values
 
 
-DOCS = {"docs/PRD.md", "docs/ENGINEERING.md"}
+DOCS = {"docs/PRD.md", "docs/ENGINEERING.md", "docs/DESIGN.md"}
 LEGACY_DOCS = {"docs/MVP-TODO.md", "docs/LEARNING-FEEDBACK-PRD.md", "docs/LEVEL4-ROLEPLAY-DESIGN.md"}
 PRIVATE = re.compile(r"(^|/)(\.env($|[.-])|id_(rsa|ecdsa|ed25519)$|local\.properties$|google-services\.json$|service[-_]?account.*\.json$)|\.(key|pem|p12|pfx|jks|keystore|mobileprovision|der)$", re.I)
 EXPORT = re.compile(r"(^|/)(artifacts|screenshots|\.screenshots|test-results|playwright-report|\.locue-weekly|__pycache__|node_modules|www|provider-study[^/]*)/|\.(wav|mp[34]|mov|webm|apk|aab|zip|tar|gz|7z|log|pyc)$|(?:^|/)[^/]*(?:results|responses|benchmark-output)\.(?:jsonl?|csv)$", re.I)
+LOCAL_DATA = re.compile(r"(^|/)(\.uploads|blob-report|\.trae-html-share-packages)/|\.(?:sqlite3?|db-wal|db-shm)$|-(?:actual|diff)\.png$", re.I)
 ICON = re.compile(r"^(?:public/icon-(?:192|512|maskable-512)\.png|android/app/src/main/res/(?:mipmap-[^/]+/ic_launcher(?:_foreground|_round)?|drawable(?:-[^/]+)?/splash)\.png)$")
 WRAPPER = "android/gradle/wrapper/gradle-wrapper.jar"
+DESIGN_FIXTURE = re.compile(r"^tests/design-goldens/darwin/(?:import|home|profile|paragraph|preferences|confirm|service)\.png$")
+INTER_FONT = "public/fonts/inter-latin-wght-normal.woff2"
+INTER_SHA = "f052ee44c3728dfd23aba8a4567150bc314d23903026fbb6ad089422c2df56af"
 WRAPPER_SHA = "7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172"
 
 
@@ -96,7 +100,7 @@ def scan(mode, refs):
             if name != ".env.example" and PRIVATE.search(name):
                 stop("private file: " + name)
             unknown_doc = name.startswith("docs/") and name not in DOCS and (tip or name not in LEGACY_DOCS)
-            if mode != "audit" and (EXPORT.search(name) or unknown_doc):
+            if mode != "audit" and (EXPORT.search(name) or LOCAL_DATA.search(name) or unknown_doc):
                 stop("generated output or unmaintained document: " + name)
             blobs.setdefault(oid, set()).add(name)
 
@@ -130,11 +134,15 @@ def scan(mode, refs):
                     binary = b"\0" in data
                 except UnicodeDecodeError:
                     binary = True
-                if mode != "audit" and (binary or name.lower().endswith((".png",".jar"))):
+                if mode != "audit" and (binary or name.lower().endswith((".png",".jar",".woff2"))):
                     if ICON.fullmatch(name) and data.startswith(b"\x89PNG\r\n\x1a\n"):
                         pass
+                    elif DESIGN_FIXTURE.fullmatch(name) and data.startswith(b"\x89PNG\r\n\x1a\n") and data[16:24] == (390).to_bytes(4,"big") + (844).to_bytes(4,"big"):
+                        pass  # Only the seven synthetic mobile fixtures; all device captures stay local.
                     elif name == WRAPPER and hashlib.sha256(data).hexdigest() == WRAPPER_SHA:
                         pass
+                    elif name == INTER_FONT and hashlib.sha256(data).hexdigest() == INTER_SHA:
+                        pass  # Bundled reading font, licensed in public/credits/inter.txt.
                     else:
                         stop("unapproved binary: " + name)
             # A private temporary directory contains only Git blobs, never the actual .env.

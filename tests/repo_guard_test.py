@@ -72,7 +72,9 @@ class RepositoryGuard(unittest.TestCase):
     def test_force_add_env_example_and_report(self):
         self.install()
         for name, value, error in [(".env", "empty", "private file"), (".env.example", "ARK_API_KEY=x", "must be empty"),
-                                   ("docs/some-report/README.md", "result", "generated output")]:
+                                   ("docs/some-report/README.md", "result", "generated output"),
+                                   (".uploads/reading.txt", "private reading", "generated output"),
+                                   ("public/fonts/inter-latin-wght-normal.woff2", "wrong font", "unapproved binary")]:
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             self.staged(name, value)
             self.cmd("git", "commit", "-qm", "blocked", reject=error)
