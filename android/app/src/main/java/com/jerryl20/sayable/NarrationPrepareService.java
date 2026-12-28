@@ -37,7 +37,8 @@ public class NarrationPrepareService extends Service {
             JSONArray indices=new JSONArray();
             for(int i=0;i<rows.length();i++) indices.put(rows.getJSONObject(i).getInt("index"));
             state=new JSONObject().put("article",article).put("total",rows.length()).put("done",0).put("failed",0)
-                .put("indices",indices)
+                .put("indices",indices).put("accent",rows.getJSONObject(0).optString("accent","us"))
+                .put("voice",rows.getJSONObject(0).optString("voice",""))
                 .put("narration",0).put("verify",0).put("id",java.util.UUID.randomUUID().toString())
                 .put("phase","running").put("message","正在准备旁白");
         }
@@ -47,10 +48,22 @@ public class NarrationPrepareService extends Service {
         if(job!=null)throw new IOException("已有旁白准备任务在运行");
         if(!article.matches("[a-f0-9]{64}") || rows==null || rows.length()==0 || rows.length()>2000 || speech.isEmpty()
             || model.isEmpty() || !("cn".equals(region)||"global".equals(region))) throw new IOException("请检查所选段落和模型与语音配置");
+        String firstAccent=rows.getJSONObject(0).optString("accent","us");
+        String firstVoice=rows.getJSONObject(0).optString("voice","");
         for(int i=0;i<rows.length();i++){
             JSONObject row=rows.getJSONObject(i);
             String text=row.getString("text");
-            byte[] digest=MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+            String accent=row.optString("accent","us");
+            String voice=row.optString("voice","");
+            boolean voiceValid="in".equals(accent) ? voice.matches("in|in2|in3") : voice.isEmpty();
+            if(!accent.matches("us|gb|au|sg|ja|ko|in") || !accent.equals(firstAccent)
+                || !voice.equals(firstVoice) || !voiceValid)
+                throw new IOException("旁白口音不一致");
+            String prompt=row.getString("prompt");
+            if(prompt.length()>text.length()+600 || !prompt.endsWith("\n\n"+text))throw new IOException("旁白内容与原文不一致");
+            String voiceSuffix="in".equals(accent) && !"in".equals(voice) && !voice.isEmpty() ? ":"+voice : "";
+            String identity="us".equals(accent)?text:"locue-narration-v1:"+accent+voiceSuffix+"\n"+text;
+            byte[] digest=MessageDigest.getInstance("SHA-256").digest(identity.getBytes(StandardCharsets.UTF_8));
             StringBuilder id=new StringBuilder();
             for(byte b:digest) id.append(Character.forDigit((b&255)>>4,16)).append(Character.forDigit(b&15,16));
             if(!id.toString().equals(row.getString("id")) || text.trim().isEmpty() || text.length()>1200 || text.trim().split("\\s+").length>115
@@ -215,7 +228,7 @@ public class NarrationPrepareService extends Service {
                 requireNetwork();
                 write(pending,new JSONObject().put("submitted",true));
                 count(this,j,"narration");
-                try{url=generate(j,text);}
+                try{url=generate(j,row.getString("prompt"));}
                 catch(NarrationNetwork.Failure e){
                     if(e.code!=null && e.code.matches("HTTP_(400|401|403|404|422|429)"))new AtomicFile(pending).delete();
                     if(e.code==null || !e.code.matches("HTTP_(400|401|403|404|422|429)"))
@@ -226,12 +239,18 @@ public class NarrationPrepareService extends Service {
             }
             requireNetwork();
             new AtomicFile(meta).delete();
-            try{NarrationNetwork.download(this,id,url);}
+            try{
+                try{NarrationNetwork.download(this,id,url);}
+                catch(java.net.SocketTimeoutException timeout){
+                    requireNetwork();
+                    NarrationNetwork.download(this,id,url); // Retry only the same signed download, never generation.
+                }
+            }
             catch(NarrationNetwork.Failure e){
                 if("HTTP_403".equals(e.code)||"HTTP_404".equals(e.code)||"HTTP_410".equals(e.code))
                     throw new NarrationNetwork.Failure("已生成的下载链接不可用，未重新提交生成","REPLACE");
                 throw e;
-            } catch(IOException e){throw failure("下载未完成，继续准备会尝试同一下载链接");}
+            } catch(IOException e){throw failure("下载未完成（"+e.getClass().getSimpleName()+"），继续准备会尝试同一下载链接");}
             new AtomicFile(pending).delete();
         }
         NarrationAudio audio;
@@ -261,10 +280,10 @@ public class NarrationPrepareService extends Service {
     }
 
     private static NarrationNetwork.Failure failure(String message){return new NarrationNetwork.Failure(message,null);}
-    private static HttpUrl generate(Job j,String text) throws Exception {
+    private static HttpUrl generate(Job j,String prompt) throws Exception {
         String base="global".equals(j.region)?"https://ark.ap-southeast.bytepluses.com":"https://ark.cn-beijing.volces.com";
         JSONObject body=new JSONObject().put("model",j.model).put("content",new JSONArray().put(new JSONObject().put("type","text")
-            .put("text","A single American English narrator reads the passage verbatim at a steady audiobook pace. Voice only, with no music, sound effects or added words. Read only this passage:\n\n"+text)))
+            .put("text",prompt)))
             .put("output_format","wav").put("audio_config",new JSONObject().put("sample_rate",44100));
         Request request=new Request.Builder().url(base+"/api/v3/contents/generations").header("Authorization","Bearer "+j.arkKey)
             .post(RequestBody.create(body.toString(),MediaType.get("application/json"))).build();

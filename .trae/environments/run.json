@@ -5,5 +5,11 @@
     "id": "android-preview", "name": "Android 模拟器 · 精读预览",
     "command": "bash scripts/android-preview.sh", "cwd": ".", "env": {},
     "background": false, "source": "agent", "open": {"type": "terminal"}
+  }, {
+    "id": "web-preview", "name": "浏览器 · 前端热更新",
+    "command": "npm run dev", "cwd": ".", "env": {},
+    "background": true, "source": "agent",
+    "readiness": {"outputPatterns": ["Local:"], "timeoutMs": 30000},
+    "open": {"type": "preview", "url": "http://127.0.0.1:5173/", "urlFromOutput": true}
   }]
 }

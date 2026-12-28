@@ -6,22 +6,24 @@ import { withAudioWrite } from './reading-space.js';
 import { pendingNarration } from './narration-background.js';
 import { trackReadingCall } from './reading-usage.js';
 import { alignWeeklyNarration, weeklyHash } from './weekly-source.js';
+import {narrationId,narrationPrompt} from './narration-accent.js';
 import { checkedRecording, briefInstructions, checkedBriefs } from './weekly-offline-plan.js';
 import { requestAnalysis } from './weekly-analysis.js';
 import { cleanWeeklyFocus, cleanWeeklyLesson, weeklyFocusInstructions, weeklyLessonInstructions } from './weekly-phrases.js';
 import { weeklyFailure } from './weekly-errors.js';
 import { geminiTutorAnswer, geminiTutorRequest } from './weekly-gemini.js';
 import {prelistenInstructions,prelistenFormat,previewInput,checkedPreview} from './weekly-prelisten.js';
+import {unitInstructions,modelUnitInput,modelUnitResult} from './reading-units.js';
 import { revisionInstructions,explanationInstructions, explanationInput, checkedExplanation } from './weekly-explanation.js';
 
-const voice = registerPlugin('WeeklyVoice');
+const nativeVoice = registerPlugin('WeeklyVoice');
 const directory = Directory.Data;
 export const weeklyNativeFolder = 'weekly-reading';
 const path = (id, ext) => `${weeklyNativeFolder}/${id}.${ext}`;
 
-async function config(stage) {
-  const value = await weeklyConfig();
-  const textStage = ['focus','lesson','analysis','explanation'].includes(stage);
+async function config(stage,tutorOverride) {
+  const value = await weeklyConfig(tutorOverride);
+  const textStage = ['focus','lesson','analysis','explanation','segmentation'].includes(stage);
   if ((stage === 'narration' && !value.arkApiKey) ||
       (textStage && !(value.tutorProvider === 'gemini' ? value.tutorApiKey : value.arkApiKey))) {
     throw weeklyFailure(stage, value, { reason: 'missing' });
@@ -48,7 +50,7 @@ function voiceFailure(error, stage, settings) {
 }
 
 export async function inspectWeeklyAudio(id) {
-  const file=await voice.inspectNarration({id});
+  const file=await nativeVoice.inspectNarration({id});
   let meta;
   if(file.valid) {
     try { meta=JSON.parse((await Filesystem.readFile({path:path(id,'json'),directory,encoding:Encoding.UTF8})).data); }
@@ -92,10 +94,10 @@ function pcm16(samples) {
   return btoa(binary);
 }
 
-async function generateNarration(settings, id, text) {
+async function generateNarration(settings, id, text, accent='us', voice='') {
   const payload = await arkPost(settings, 'narration', 'contents/generations', {
     model: settings.model,
-    content: [{ type: 'text', text: 'A single American English narrator reads the passage verbatim at a steady audiobook pace. Voice only, with no music, sound effects or added words. Read only this passage:\n\n' + text }],
+    content: [{ type: 'text', text: narrationPrompt(text,accent,voice) }],
     output_format: 'wav', audio_config: { sample_rate: 44100 },
   }, 150_000);
   const url = audioLink(payload);
@@ -103,7 +105,7 @@ async function generateNarration(settings, id, text) {
   // Invalidate them only once a replacement is available, before its download.
   const timingPath = {path:path(id,'json'), directory};
   if (await Filesystem.stat(timingPath).catch(() => null)) await Filesystem.deleteFile(timingPath);
-  return voice.downloadNarration({ id, url }).catch(error => {
+  return nativeVoice.downloadNarration({ id, url }).catch(error => {
     const kind = error?.message?.includes('下载失败') ? 'audio-download' : 'audio-file';
     const reason=String(error?.message||'');
     throw Object.assign(new Error(/^旁白下载失败：(HTTP \d{3}|[A-Za-z]+Exception)$/.test(reason)?reason:'旁白下载或文件校验失败，请重试。'), { kind });
@@ -134,17 +136,17 @@ async function probeNarration(settings) {
 }
 
 export const nativeWeeklyNarration = input => withAudioWrite(() => saveNarration(input));
-async function saveNarration({ text, sentences,regenerate=false,verifyOnly=false }) {
+async function saveNarration({ text, sentences,accent='us',voice='',regenerate=false,verifyOnly=false }) {
   if (!text || text.length > 1200 || text.split(/\s+/).length > 115) throw new Error('请把段落拆短');
-  const id = await weeklyHash(text);
+  const id = await narrationId(text,accent,voice);
   const cached = await inspectWeeklyAudio(id);
   if (cached.meta) return cached.meta;
   const reuse=!regenerate&&['verify','mismatch'].includes(cached.status);
-  if(cached.status==='pending')throw Error('上次生成尚未完成。请到「选段与生成」继续，避免重复计费。');
+  if(cached.status==='pending')throw Error('上次生成尚未完成。请到「更多 → 准备文章」继续，避免重复计费。');
   if(verifyOnly&&!reuse)throw Error('本机录音已不可用；未提交新的生成请求。');
   const settings = await config(reuse?'verify':'narration');
-  if (!reuse) await trackReadingCall('narration','learning',()=>generateNarration(settings,id,text));
-  const file = reuse ? cached : await voice.inspectNarration({id});
+  if (!reuse) await trackReadingCall('narration','learning',()=>generateNarration(settings,id,text,accent,voice));
+  const file = reuse ? cached : await nativeVoice.inspectNarration({id});
   if (!file.uri) throw Error('旁白下载不完整，不能离线播放。');
   const {uri}=file;
   const audioUrl = Capacitor.convertFileSrc(uri);
@@ -157,7 +159,7 @@ async function saveNarration({ text, sentences,regenerate=false,verifyOnly=false
     }
     const pcm = pcm16(samples);
     const cuts=await trackReadingCall('verify','learning',async()=>{
-      const result=await voice.verifyNarration({apiKey:settings.speechApiKey,region:settings.region,pcm}).catch(error=>{throw voiceFailure(error,'verify',settings);});
+      const result=await nativeVoice.verifyNarration({apiKey:settings.speechApiKey,region:settings.region,pcm}).catch(error=>{throw voiceFailure(error,'verify',settings);});
       return alignWeeklyNarration({text,sentences,duration:wave.duration,result});
     });
     const meta = { id, duration: wave.duration, cuts, bytes:file.size,cutVersion:2 };
@@ -226,6 +228,16 @@ export async function nativeWeeklyBriefs(texts) {
   const settings=await config('focus');
   return trackReadingCall('focus','learning',async()=>checkedBriefs(await tutor('focus',briefInstructions,JSON.stringify(texts.map((text,i)=>({i,text}))),settings),texts.length));
 }
+export async function nativeUnitReview(batch,provider){
+  try{
+    const settings=await config('segmentation',provider);
+    return await trackReadingCall('segmentation','learning',async()=>modelUnitResult(batch,
+      await tutor('segmentation',unitInstructions,modelUnitInput(batch),settings)));
+  }catch(e){
+    const s=await weeklyConfig();
+    e.offerArk=!provider&&s.tutorProvider==='gemini'&&Boolean(s.arkApiKey);throw e;
+  }
+}
 export async function nativeFeedback(body){
   const input=feedbackInput(body),settings=await config('explanation');
   return trackReadingCall('feedback','learning',async()=>checkedFeedback(await tutor('explanation',feedbackInstructions,tutorPayload(input),settings),input.sentences));
@@ -254,14 +266,14 @@ export async function nativeWeeklySpeak(text, signal, onAudio, settings) {
   const purpose=settings?'test':'learning';
   settings ??= await config('speak');
   const id = crypto.randomUUID();
-  const listener = await voice.addListener('chunk', event => {
+  const listener = await nativeVoice.addListener('chunk', event => {
     if (!signal.aborted && event.id === id) onAudio(Uint8Array.from(atob(event.audio), char => char.charCodeAt(0)));
   });
-  const stop = () => voice.stop({ id }).catch(() => {});
+  const stop = () => nativeVoice.stop({ id }).catch(() => {});
   try {
     if (signal.aborted) return;
     signal.addEventListener('abort', stop, { once: true });
-    await trackReadingCall('speak',purpose,()=>voice.speak({id,apiKey:settings.speechApiKey,region:settings.region,text})
+    await trackReadingCall('speak',purpose,()=>nativeVoice.speak({id,apiKey:settings.speechApiKey,region:settings.region,text})
       .catch(error=>{throw voiceFailure(error,'speak',settings);}));
   } finally {
     signal.removeEventListener('abort', stop);

@@ -61,9 +61,19 @@ def digest(data):
 
 def config():
     from dotenv import dotenv_values
-    # Environment override supports private temporary configurations; no comment
-    # parsing, automatic provider fallback, discovery requests or key printing.
-    return {**dotenv_values(ROOT / ".env"), **os.environ}
+    saved = dotenv_values(ROOT / ".env")
+    account = saved.get("LOCUE_REGION")
+    if account not in ("byteplus", "volcengine"):
+        raise ExperimentError("set_LOCUE_REGION_in_dotenv")
+    cn = account == "volcengine"
+    prefix = account.upper() + "_"
+    host = "openspeech.bytedance.com" if cn else "voice.ap-southeast-1.bytepluses.com"
+    return {
+        **{k: v for k, v in os.environ.items() if k.startswith("LOCUE_")},
+        **{k: v for k, v in saved.items() if not cn and k.startswith("GEMINI_")},
+        "ASR_API_KEY": saved.get(prefix+"ASR_API_KEY") or saved.get(prefix+"SPEECH_API_KEY"),
+        "ASR_BASE_URL": "wss://"+host+"/api/v3/sauc/bigmodel_async",
+    }
 
 
 def wav_info(path):

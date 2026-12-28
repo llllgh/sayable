@@ -9,7 +9,7 @@ import com.getcapacitor.annotation.*;
 @CapacitorPlugin(name="NarrationPrepare",permissions={@Permission(alias="notifications",strings={Manifest.permission.POST_NOTIFICATIONS})})
 public class NarrationPreparePlugin extends Plugin {
     @PluginMethod public void start(PluginCall call){
-        if(Build.VERSION.SDK_INT>=33 && getPermissionState("notifications")==PermissionState.PROMPT)
+        if(!call.getBoolean("automatic",false) && Build.VERSION.SDK_INT>=33 && getPermissionState("notifications")==PermissionState.PROMPT)
             requestPermissionForAlias("notifications",call,"notificationPermission");
         else launch(call);
     }

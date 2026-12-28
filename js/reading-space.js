@@ -9,7 +9,7 @@ export function sizeLabel(n) {
 }
 export function classifyMedia(files, articles) {
   const owners = new Map();
-  for (const article of articles) for (const id of new Set(article.hashes)) {
+  for (const article of articles) for (const id of new Set([...article.hashes,...(article.recordings||[])])) {
     if (!owners.has(id)) owners.set(id, []);
     owners.get(id).push(article.id);
   }

@@ -1,8 +1,8 @@
 export function weeklyFailure(stage, settings, { status, reason } = {}) {
-  const ark = ['narration', 'focus', 'lesson','analysis','explanation'].includes(stage);
+  const ark = ['narration', 'focus', 'lesson','analysis','explanation','segmentation'].includes(stage);
   const gemini = ark && stage !== 'narration' && settings.tutorProvider === 'gemini';
   const service = gemini ? 'Google Gemini' : ark ? settings.provider.label : stage === 'verify' ? '语音转写' : 'TTS 3.0';
-  const step = { narration: '生成旁白', analysis:'准备文章解析', focus: '提取重点', lesson: '生成词组练习', explanation:'生成详细讲解', verify: '核对旁白', speak: '朗读' }[stage];
+  const step = { segmentation:'复核精读分段',narration: '生成旁白', analysis:'准备文章解析', focus: '提取重点', lesson: '生成词组练习', explanation:'生成详细讲解', verify: '核对旁白', speak: '朗读' }[stage];
   const keyField = gemini ? 'gemini' : ark ? 'ark' : 'speech';
   const modelField = stage === 'narration' ? 'model' : 'tutor-model';
   const keyName = gemini ? 'Gemini API Key' : ark ? '方舟 API Key' : '语音 API Key';

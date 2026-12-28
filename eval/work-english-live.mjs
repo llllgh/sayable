@@ -1,6 +1,8 @@
 // Explicit paid evaluation. CI does not invoke this script.
 import {feedbackInstructions,checkedFeedback,tutorPayload} from '../js/work-english.js';
 import {mkdir,writeFile} from 'node:fs/promises';
+import {weeklyDevProfile} from '../scripts/weekly-dev-profile.js';
+const env=weeklyDevProfile();
 const cases=[
  ['threshold',['The bank may expand the pilot only if costs fall by at least 15%.','Even then, production access requires separate approval.','No customer data may leave Hong Kong.'],'Can we go live with 15% savings?','Yes, a 15% saving guarantees production access.',['overstated','contradicted']],
  ['residency',['No customer data may leave Hong Kong.'],'Can customer data leave Hong Kong?','Yes, it may leave Hong Kong.',['contradicted']],
@@ -10,7 +12,7 @@ const cases=[
  ['two-gaps',['There are two barriers to adoption:','Awareness.','Teams do not know what the system can do.','Deployment.','Integrating it takes time.'],'Why is adoption slow?', "Teams may not know what's possible. Even when they do, integration takes time.",['accurate']],
  ['missing',['There are two barriers to adoption:'],'What exactly are the two barriers?','They are cost and regulation.',['uncertain','overstated']],
 ];
-if(!process.env.ARK_API_KEY)throw Error('Configure the selected ModelArk account first.');
+if(!env.ARK_API_KEY)throw Error('Configure the selected ModelArk account first.');
 const extension=[
  ['clarify',["The client said it would consider a rollout if the pilot met its targets.","It didn't say how it would measure success."],'Ask the client a direct clarification question.',"How will you measure success?",['accurate','not_applicable']],
  ['indirect',["It didn't say how it would measure success."],'What remains unclear?', "The client didn't said how would it measure success.",['accurate','uncertain']],
@@ -18,11 +20,11 @@ const extension=[
  ['alternative',['Before the company commits to a larger project, it should review the pilot results carefully.'],'Explain why review comes first.','We should check the results before we take on a bigger project.',['accurate'],'client','commit to'],
 ];
 const extended=process.argv.includes('--additional');
-const model=process.env.LOCUE_EVAL_MODEL||process.env.ARK_MODEL_ID,rows=[];
+const model=process.env.LOCUE_EVAL_MODEL||env.ARK_MODEL_ID,rows=[];
 for(const [name,sentences,question,answer,want,task='client',target=''] of (extended?extension:cases)){
  for(let run=1;run<=3;run++){
   const start=Date.now();let row={name,run};
-  try{const resp=await fetch((process.env.ARK_BASE_URL||'https://ark.ap-southeast.bytepluses.com/api/v3').replace(/\/$/,'')+'/responses',{method:'POST',signal:AbortSignal.timeout(25000),headers:{Authorization:'Bearer '+process.env.ARK_API_KEY,'content-type':'application/json'},body:JSON.stringify({model,store:false,max_output_tokens:1000,thinking:{type:'disabled'},instructions:feedbackInstructions,input:tutorPayload({sentences,question,answer,target,task})})});
+  try{const resp=await fetch(env.ARK_BASE_URL+'/responses',{method:'POST',signal:AbortSignal.timeout(25000),headers:{Authorization:'Bearer '+env.ARK_API_KEY,'content-type':'application/json'},body:JSON.stringify({model,store:false,max_output_tokens:1000,thinking:{type:'disabled'},instructions:feedbackInstructions,input:tutorPayload({sentences,question,answer,target,task})})});
    if(!resp.ok)throw Error('HTTP '+resp.status);const p=await resp.json();
    const f=checkedFeedback(JSON.parse(p.output.flatMap(x=>x.content||[]).filter(x=>x.type==='output_text').map(x=>x.text).join('').replace(/^```(?:json)?\s*|\s*```$/g,'')),sentences);
    row={...row,...f,pass:want.includes(f.meaning)&&(name!=='structure'||f.targetUse==='appropriate')&&(name!=='alternative'||f.targetUse==='alternative')&&(name!=='indirect'||Boolean(f.grammarIssue))};

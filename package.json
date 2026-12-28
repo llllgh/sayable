@@ -8,6 +8,7 @@
     "prepare": "python3 scripts/install-hooks.py",
     "guard": "python3 scripts/repo-guard.py staged",
     "dev": "vite",
+    "config:migrate": "node scripts/migrate-regional-env.mjs",
     "build": "vite build",
     "check": "tsc --noEmit && vite build",
     "test": "vitest run",
@@ -41,6 +42,7 @@
     "ipaddr.js": "^2.5.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.4",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "ws": "^8.23.4"
   }
 }

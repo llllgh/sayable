@@ -26,14 +26,14 @@ export function resolveWeeklyModels(region, provider, text, { tutorModel = '', a
   };
 }
 
-export async function weeklyConfig() {
+export async function weeklyConfig(tutorOverride) {
   const settings = S.state.settings;
   const region = settings.serviceRegion;
   const provider = getTextProviderProfile(defaultTextProviderId(region), region);
   const usingArk = sharesArkKey(settings, provider);
   const arkApiKey = (usingArk && settings.apiKey) || await getTextProviderApiKey(provider.id);
   const speechApiKey = await getSpeechApiKey(region);
-  const tutorProvider = settings.weeklyTutorProvider === 'ark' ? 'ark' : 'gemini';
+  const tutorProvider = (tutorOverride||settings.weeklyTutorProvider) === 'ark' ? 'ark' : 'gemini';
   const tutorApiKey = tutorProvider === 'gemini'
     ? (sharesGeminiKey(settings) && settings.apiKey) || await getTextProviderApiKey('google-gemini') : arkApiKey;
   return {

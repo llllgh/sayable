@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { weeklyDevProfile } from './weekly-dev-profile.js';
 vi.mock('../src/platform/network.ts', () => ({ isOnline: () => true }));
 vi.mock('../src/storage/database.ts', () => ({
   savePersistedState: vi.fn().mockResolvedValue(undefined),
@@ -19,13 +20,14 @@ Later, she described the project as a gateway to new opportunities. The same eng
 
 describe.skipIf(process.env.LOCUE_VOCABULARY_LIVE !== '1')('live vocabulary service', () => {
   it('extracts grounded candidates and prepares both learning paths using live service', async () => {
-    process.loadEnvFile('.env');
-    const prefix = process.env.LOCUE_VOCABULARY_PROVIDER || (process.env.ARK_API_KEY ? 'ARK' : 'GEMINI');
+    const config: Record<string, any> = weeklyDevProfile();
+    const prefix = process.env.LOCUE_VOCABULARY_PROVIDER || (config.ARK_API_KEY ? 'ARK' : 'GEMINI');
+    if(!config[prefix+'_API_KEY'])throw Error('所选地区缺少对应模型的 Key');
     Object.assign(S.state.settings, {
-      providerMode: 'custom', apiKey: process.env[`${prefix}_API_KEY`],
-      baseUrl: process.env.LOCUE_VOCABULARY_BASE_URL || process.env[`${prefix}_BASE_URL`],
-      model: process.env.LOCUE_VOCABULARY_MODEL || process.env[`${prefix}_MODEL_ID`],
-      protocol: process.env.LOCUE_VOCABULARY_PROTOCOL || process.env[`${prefix}_PROTOCOL`] || 'chat_completions',
+      providerMode: 'custom', apiKey: config[`${prefix}_API_KEY`],
+      baseUrl: process.env.LOCUE_VOCABULARY_BASE_URL || config[`${prefix}_BASE_URL`],
+      model: process.env.LOCUE_VOCABULARY_MODEL || config[`${prefix}_MODEL_ID`],
+      protocol: process.env.LOCUE_VOCABULARY_PROTOCOL || (prefix==='GEMINI'?'gemini':'chat_completions'),
       maxRetry: 0, dailyLimit: 60,
       supportsJsonMode: process.env.LOCUE_VOCABULARY_JSON_MODE === '0' ? false : null,
     });

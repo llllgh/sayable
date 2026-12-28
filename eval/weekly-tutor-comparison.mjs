@@ -1,10 +1,11 @@
-// node --env-file=.env eval/weekly-tutor-comparison.mjs > /tmp/weekly-tutor-results.json
+// node eval/weekly-tutor-comparison.mjs > /tmp/weekly-tutor-results.json
 // Add --flash-tiers for three paired rounds of standard vs Economy (96 requests).
 // Synthetic public passages only, no retries.
 import {weeklyFocusInstructions,weeklyLessonInstructions,cleanWeeklyFocus,cleanWeeklyLesson} from '../js/weekly-phrases.js';
 import {analysisInstructions,checkedAnalysis} from '../js/weekly-analysis.js';
 import {briefInstructions,checkedBriefs} from '../js/weekly-offline-plan.js';
 import {geminiTutorRequest,geminiTutorAnswer,weeklyGeminiModel} from '../js/weekly-gemini.js';
+import {weeklyDevProfile} from '../scripts/weekly-dev-profile.js';
 
 const cases=[
  ['pilot','rule out',['A ten-minute check can rule out a network fault.','It cannot prove that the service will handle peak traffic.']],
@@ -12,7 +13,7 @@ const cases=[
  ['ecology','take root',['Seeds can take root in narrow cracks.','Most seedlings still die before the first dry season ends.']],
  ['museum','on loan',['The vase is on loan until May, unless its owner recalls it sooner.','The museum owns the case but not the vase.']],
 ];
-const ds='deepseek-v4-1-flash-economy-261214', env=process.env;
+const ds='deepseek-v4-1-flash-economy-261214', env=weeklyDevProfile();
 const tiers=process.argv.includes('--flash-tiers');
 const models=[tiers?'deepseek-v4-1-flash-261214':weeklyGeminiModel,ds];
 if((!tiers && !env.GEMINI_API_KEY) || !env.ARK_API_KEY)throw Error('Missing provider key.');

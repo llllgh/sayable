@@ -1,6 +1,13 @@
 import {readingState,persistReading} from './reading-library.js';
 import {esc,toast} from './ui.js';
 
+import {validAccent,normalizeVoice} from './narration-accent.js';
+
+export function narratorPreference(state,pos={}){
+  const saved=state.readerPreferences;
+  const accent=validAccent(saved?.accent)?saved.accent:validAccent(pos.narrationAccent)?pos.narrationAccent:'us';
+  return {accent,voice:normalizeVoice(accent,validAccent(saved?.accent)?saved.voice:pos.narrationVoice)};
+}
 const methods={listen:['经典精读','先盲听，再揭晓原文、学习词句'],read:['直接阅读','打开全文，按需要查词或切到精听']};
 export const entryPreference=()=>Object.hasOwn(methods,readingState().entryMethod)?readingState().entryMethod:'ask';
 function savePreference(method){

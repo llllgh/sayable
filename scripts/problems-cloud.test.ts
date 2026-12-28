@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { parseEnv } from 'node:util';
+import { writeFileSync, mkdirSync } from 'node:fs';
+import { weeklyDevProfile } from './weekly-dev-profile.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 vi.mock('../src/platform/network.ts', () => ({ isOnline: () => true }));
@@ -15,18 +15,16 @@ import * as L from '../js/llm.js';
 
 describe.skipIf(process.env.LOCUE_PROBLEMS_LIVE !== '1')('live expression problem loop', () => {
   it('classifies real model judgements, generates a new scene and judges the targeted answer', async () => {
-    // Existing local test configuration: comment lines 11–13 hold Google native credentials.
-    // No credentials or request headers are written to the evidence or console.
     const relay = process.env.LOCUE_PROBLEMS_PROVIDER === 'relay';
-    const raw = readFileSync('.env', 'utf8');
-    const configuration = parseEnv(relay ? raw : raw.split(/\r?\n/).slice(10, 13)
-      .map(line => line.replace(/^\s*#\s?/, '')).join('\n'));
-    const endpoint = String(configuration.GEMINI_BASE_URL || '').replace(/\/$/, '')
+    const configuration: Record<string, any> = weeklyDevProfile();
+    const prefix=relay?'GEMINI_RELAY_':'GEMINI_';
+    if(!configuration[prefix+'API_KEY']||!configuration[prefix+'BASE_URL'])throw Error('所选地区未配置本次 Gemini 测试服务');
+    const endpoint = String(configuration[prefix+'BASE_URL']).replace(/\/$/, '')
       .replace(/\/v1beta\/openai$/, '/v1beta');
     Object.assign(S.state.settings, {
-      providerMode: 'custom', apiKey: configuration.GEMINI_API_KEY,
+      providerMode: 'custom', apiKey: configuration[prefix+'API_KEY'],
       baseUrl: endpoint.endsWith('/v1beta') ? endpoint : `${endpoint}/v1beta`,
-      model: configuration.GEMINI_MODEL_ID, protocol: 'gemini',
+      model: configuration[prefix+'MODEL_ID'], protocol: 'gemini',
       maxRetry: 0, dailyLimit: 60, supportsJsonMode: true, onboarded: true,
     });
     expect(S.isLive()).toBe(true);
