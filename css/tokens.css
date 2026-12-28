@@ -1,0 +1,61 @@
+/* Locue · semantic palette and dimensions. Keep the Android shell in sync. */
+@font-face {
+  font-family: "Locue Inter";
+  src: url("/fonts/inter-latin-wght-normal.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  color-scheme: light;
+  --bg: #f6f8f5;
+  --surface: #fff;
+  --surface-2: #edf2ef;
+  --line: #dfe7e5;
+  --line-2: #bacac8;
+  --fg: #18282d;
+  --fg-2: #526368;
+  --fg-3: #5e7074;
+  --acc: #087e8b;
+  --acc-d: #066875;
+  --acc-bg: #e7f3f3;
+  --warm: #855900;
+  --rose: #a93243;
+  --highlight: #ffe9a6;
+  --highlight-ink: #392e11;
+  --scrim: rgb(24 40 45 / 32%);
+  --shadow: 0 8px 32px rgb(24 40 45 / 13%);
+  --r-s: 8px;
+  --r-m: 12px;
+  --r-l: 16px;
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s8: 32px;
+  --f-cn: system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;
+  --f-reading: "Locue Inter",var(--f-cn);
+  --page-type: clamp(26px, 5.5vw, 32px);
+  --section-type: 18px;
+  --body-type: 16px;
+  --control-type: 15px;
+  --note-type: 14px;
+  --meta-type: 13px;
+  --read-type: 1.25rem;
+  --full-read-type: 1.1875rem;
+  --translation-type: 1.0625rem;
+  --leading: 1.55;
+  --read-leading: 1.55;
+  --full-read-leading: 1.65;
+  --translation-leading: 1.75;
+  --reader-control-weight: 500;
+  --touch: 48px;
+  --bar: 56px;
+  --tabs: 64px;
+  --column: 620px;
+  --gutter: clamp(16px, 5vw, 28px);
+  --pt: env(safe-area-inset-top,0px);
+  --pb: env(safe-area-inset-bottom,0px);
+}

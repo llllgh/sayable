@@ -6,6 +6,9 @@ import { rescheduleRecallNotifications } from '../src/platform/notifications';
 import { addArticle,readingState,persistReading } from './reading-library.js';
 import { sourceURL } from './reading-source.js';
 import { closeSheet, toast } from './ui.js';
+import {enrollPreparation,autoEnabled} from './reading-preparation.js';
+import {articleById} from './reading-library.js';
+import {weeklyHash} from './weekly-source.js';
 
 export async function initializeReadingPlatform() {
   if (Capacitor.getPlatform() !== 'android') return;
@@ -17,17 +20,12 @@ export async function initializeReadingPlatform() {
     if(window.getSelection()?.toString()){window.getSelection().removeAllRanges();return}
     const drawerClose=document.querySelector('#weekly-lesson[open] #weekly-lesson-close');
     if(drawerClose){drawerClose.click();return;}
-    const menu=document.querySelector('#reader-menu:popover-open');
+    const menu=document.querySelector('[popover]:popover-open');
     if(menu){menu.hidePopover();return;}
     if (document.querySelector('#sheet')?.getAttribute('aria-hidden') === 'false') { closeSheet(); return; }
-    const cancelSelection=document.querySelector('[data-selection-cancel]');
-    if (cancelSelection) { cancelSelection.click(); return; }
-    if (['#usage','#storage','#profile'].includes(location.hash)) { location.hash='me'; return; }
-    const readerBack = document.querySelector('.weekly-reader #weekly-reader-back');
-    const offlineBack=document.querySelector('#offline-back');
-    if(offlineBack){offlineBack.click();return;}
-    if (readerBack) readerBack.click();
-    else if (location.hash && location.hash !== '#home') location.hash = 'home';
+    const back=document.querySelector('#nav-back:not([hidden])');
+    if (back) { back.click(); return; }
+    if (location.hash && location.hash !== '#home') location.hash = 'home';
     else App.exitApp();
   });
   const shortcut = url => { if (url === 'sayable://capture') location.hash = 'import'; };
@@ -38,7 +36,11 @@ export async function initializeReadingPlatform() {
     for (const item of await consumeSharedText()) {
       const link=(item.text.match(/https:\/\/[^\s<>]+/g)||[]).map(sourceURL).find(Boolean);
       if(link){readingState().importDraft=link;persistReading();if(location.hash==='#import')window.dispatchEvent(new Event('hashchange'));else location.hash='import';continue;}
-      try { await addArticle(item.text); count++; }
+      try {
+        if(autoEnabled()&&!readingState().preparationNotice){readingState().importDraft=item.text;persistReading();if(location.hash==='#import')window.dispatchEvent(new Event('hashchange'));else location.hash='import';continue;}
+        const prior=await articleById(await weeklyHash(item.text)),article=await addArticle(item.text);
+        if(!prior)enrollPreparation(article);count++;
+      }
       catch(e) { if(/^https?:\/\/\S+$/i.test(item.text.trim())) location.hash='import'; toast('分享内容未导入：' + e.message); }
     }
     if (count) {

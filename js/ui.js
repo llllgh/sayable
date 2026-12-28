@@ -37,11 +37,12 @@ export function openSheet(title, bodyHTML, onMount, {
   s.removeAttribute('inert');
   s.setAttribute('aria-hidden', 'false');
   document.body.style.overflow = 'hidden';
+  for(const el of s.parentElement.children)if(el!==s&&!el.inert){el.dataset.sheetInert='';el.inert=true}
+  $('#sheet-body').scrollTop=0;
   onMount?.($('#sheet-body'));
   const targets=()=>[...s.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],summary')].filter(e=>e.getClientRects().length);
-  const tabbable=targets();tabbable[0]?.focus({preventScroll:true});
+  (targets()[0] || $('.sheet-panel',s)).focus({preventScroll:true});
   s.onkeydown=e=>{if(e.key!=='Tab')return;const list=targets(),i=list.indexOf(document.activeElement);if(e.shiftKey&&i<=0||!e.shiftKey&&i===list.length-1){e.preventDefault();(e.shiftKey?list.at(-1):list[0])?.focus()}};
-  for(const el of s.parentElement.children)if(el!==s&&!el.inert){el.dataset.sheetInert='';el.inert=true}
   return true;
 }
 export function closeSheet(force = false) {

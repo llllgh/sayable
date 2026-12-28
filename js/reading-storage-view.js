@@ -3,11 +3,14 @@ import { nativeWeeklyReading } from './weekly-config.js';
 import { weeklyNativeFolder } from './weekly-native.js';
 import { forgetAudioMeta, forgetSpeech, studyIsBusy } from './weekly-reading.js';
 import { parseWeeklySource, weeklyHash } from './weekly-source.js';
+import {allNarrationIds} from './narration-accent.js';
 import { listArticles, articleById, readingState, persistReading, recordsToRemove, removeArticle,readAnalyses,exclusiveHashes } from './reading-library.js';
 import { classifyMedia, bytesOf, sizeLabel, totalSize, planClear, withAudioCleanup } from './reading-space.js';
 import { $, esc, openSheet, closeSheet } from './ui.js';
 import { selectArticles } from './article-selection.js';
 import {originalFiles} from './reading-source.js';
+import {forgetPreparation} from './reading-preparation.js';
+import {routeNavigation} from './design-system.js';
 
 const directory = Directory.Data;
 async function inventory() {
@@ -20,9 +23,11 @@ async function inventory() {
   for (const meta of await listArticles()) {
     const book = await articleById(meta.id);
     if (!book) continue;
-    const hashes = await Promise.all(parseWeeklySource(book.raw,book.layout).paragraphs.map(p=>weeklyHash(p.text)));
+    const paragraphs=parseWeeklySource(book.raw,book.layout).paragraphs;
+    const hashes = await Promise.all(paragraphs.map(p=>weeklyHash(p.text)));
+    const recordings=files.length?(await Promise.all(paragraphs.map(p=>allNarrationIds(p.text)))).flat():[];
     const originals=await originalFiles(book);
-    articles.push({...meta, hashes,originals, rawBytes:bytesOf(book.raw), metaBytes:bytesOf(JSON.stringify(meta))});
+    articles.push({...meta, hashes,recordings,originals, rawBytes:bytesOf(book.raw), metaBytes:bytesOf(JSON.stringify(meta))});
   }
   const stateBytes = bytesOf(JSON.stringify(readingState()));
   const ids=[...new Set(articles.flatMap(a=>a.hashes))],analyses=await readAnalyses(ids);
@@ -40,6 +45,7 @@ function recordingSummary(files) {
   return labels.join(' · ') || (files.length ? '仅剩分句时间戳，'+sizeLabel(totalSize(files)) : '未缓存录音');
 }
 export async function storageView(app, active, notice = '') {
+  routeNavigation('storage');
   app.innerHTML = '<section class="view"><p role="status">正在统计…</p></section>';
   let data;
   try { data = await inventory(); } catch {
@@ -51,17 +57,17 @@ export async function storageView(app, active, notice = '') {
   const btn = (scope, label) => '<button type="button" class="btn btn-ghost" data-clear="'+scope+'">'+label+'</button>';
   const rawTotal = articles.reduce((n,a)=>n+a.rawBytes,0);
   const otherText = articles.reduce((n,a)=>n+a.metaBytes,stateBytes)+[...data.studyBytes.values()].reduce((a,b)=>a+b,0);
-  app.innerHTML = `<section class="view weekly-reading">
+  app.innerHTML = `<section class="view ds-page">
     <div class="shelf-current"><p class="weekly-eyebrow">本机媒体</p><h2>${nativeWeeklyReading ? sizeLabel(totalSize(files)+totalSize(articles.flatMap(a=>a.originals))) : '仅 Android 端统计'}</h2>
     <p>原文媒体 ${sizeLabel(totalSize(articles.flatMap(a=>a.originals)))} · 生成的音频与时间戳 ${sizeLabel(totalSize(files))}</p>
     ${files.length ? btn('all','清理全部生成的音频') : ''}</div>
-    <p role="status">${esc(notice)}</p><div class="shelf-head"><h2>文章与学习记录</h2>${articles.length ? '<button class="btn-text" data-multi>多选</button>' : ''}</div><p class="weekly-note">原文 ${sizeLabel(rawTotal)} · 索引、进度与练习 ${sizeLabel(otherText)}（按 UTF-8 计，不含数据库开销）。清理旁白时保留。</p>
+    <p role="status" ${notice?'':'hidden'}>${esc(notice)}</p><div><div class="shelf-head"><h2>文章与学习记录</h2>${articles.length ? '<button class="btn-text" data-multi>多选</button>' : ''}</div><p class="weekly-note">原文 ${sizeLabel(rawTotal)} · 索引、进度与练习 ${sizeLabel(otherText)}（按 UTF-8 计，不含数据库开销）。清理旁白时保留。</p>
     ${articles.map(a=>{
       const owned = groups.get(a.id), exclusive = planClear(owned,a.id), shared = totalSize(owned)-totalSize(exclusive);
       return `<div class="shelf-row"><div><strong>${esc(a.title)}${a.archived ? ' · 已归档' : ''}</strong><small>原文 ${sizeLabel(a.rawBytes)}${nativeWeeklyReading ? ' · '+recordingSummary(owned) : ''}</small>
         ${a.source?'<small>原文媒体 '+sizeLabel(totalSize(a.originals))+'</small>':''}${shared ? '<small>含共用 '+sizeLabel(shared)+'，单篇清理会保留。</small>' : ''}</div>${btn(a.id,'管理内容')}</div>`;
     }).join('')}
-    ${files.some(f=>!f.owners.length) ? '<p class="weekly-note">另有未关联文章的旁白 '+sizeLabel(totalSize(files.filter(f=>!f.owners.length)))+'，可通过「管理全部媒体」释放。</p>' : ''}</section>`;
+    ${files.some(f=>!f.owners.length) ? '<p class="weekly-note">另有未关联文章的旁白 '+sizeLabel(totalSize(files.filter(f=>!f.owners.length)))+'，可通过「管理全部媒体」释放。</p>' : ''}</div></section>`;
   const refresh=message=>storageView(app,active,message);
   app.querySelectorAll('[data-clear]').forEach(b=>b.onclick=()=>contentActions(data,b.dataset.clear,active,refresh));
   const multi=$('[data-multi]',app);
@@ -70,11 +76,11 @@ export async function storageView(app, active, notice = '') {
     cancel:()=>refresh(''),actions:[{label:'管理所选内容',run:(ids,live)=>contentActions(data,ids,()=>active() && live(),refresh)}]
   });
 }
-export async function manageSelectedContent(ids,active,refresh) {
+export async function manageSelectedContent(ids,active,refresh,mode) {
   const data=await inventory();
-  if(active()) contentActions(data,ids,active,refresh);
+  if(active()) contentActions(data,ids,active,refresh,mode);
 }
-function contentActions(data,scope,active,refresh) {
+function contentActions(data,scope,active,refresh,mode) {
     const {articles,files}=data;
     const ids=scope==='all'?[]:Array.isArray(scope)?scope:[scope];
     const books=ids.map(id=>articles.find(a=>a.id===id));
@@ -91,7 +97,7 @@ function contentActions(data,scope,active,refresh) {
     const originalSet=(d,t)=>['original','article'].includes(t)?d.articles.filter(b=>ids.includes(b.id)).flatMap(b=>b.originals.map(f=>({...f,owner:b.id}))):[];
     const estimate=(d,t,items)=>totalSize(items)+totalSize(originalSet(d,t))+(t==='media'?0:textBytes(d)-(t==='article'?0:d.articles.filter(b=>ids.includes(b.id)).reduce((n,b)=>n+b.rawBytes+b.metaBytes,0)));
     function selectTier() {
-      openSheet('管理内容', previewTitles+kinds.map(([tier,label,hint])=>{
+      openSheet(mode==='downloads'?'管理下载':'管理内容', previewTitles+kinds.filter(([tier])=>mode!=='downloads'||tier!=='article').map(([tier,label,hint])=>{
         const items=planClear(files,scope,'media'),size=estimate(data,tier,items);
         return '<button class="account-row" data-tier="'+tier+'" '+(!size?'disabled':'')+'><span><b class="'+(tier==='article'?'danger':'')+'">'+label+'</b><small>'+hint+'</small></span><span>'+sizeLabel(size)+'</span></button>';
       }).join('')+(books.length?'<p class="weekly-note">未选文章仍在使用的段落资源会保留。</p>':''), body=>{
@@ -102,7 +108,7 @@ function contentActions(data,scope,active,refresh) {
       const [,label,hint]=kinds.find(item=>item[0]===tier);
       const preview=planClear(files,scope,'media'), full=tier==='article';
       const size=estimate(data,tier,preview);
-      openSheet('确认'+label, previewTitles+'<p>'+hint+'</p><p>'+(full?'预计释放约 ':'可释放 ')+sizeLabel(size)+'</p><div class="weekly-actions"><button class="btn btn-ghost" data-cancel>取消</button><button class="btn '+(full?'danger':'btn-pri')+'" data-yes>确认'+(full?'永久删除':'清理')+'</button></div>', body=>{
+      openSheet('确认'+label, previewTitles+'<p>'+hint+'</p><p>'+(full?'预计释放约 ':'可释放 ')+sizeLabel(size)+'</p><div class="ds-actions"><button class="btn btn-ghost" data-cancel>取消</button><button class="btn '+(full?'danger':'btn-pri')+'" data-yes>确认'+(full?'永久删除':'清理')+'</button></div>', body=>{
         $('[data-cancel]',body).onclick=()=>closeSheet();
         $('[data-yes]',body).onclick=async e=>{
           e.currentTarget.disabled=true;
@@ -115,6 +121,7 @@ function contentActions(data,scope,active,refresh) {
               if(signature(preview)!==signature(latest) || books.some(b=>fresh.articles.find(a=>a.id===b.id)?.title!==b.title) ||
                  estimate(fresh,tier,latest)!==size)
                 throw Error('内容已变化，请核对最新用量后重试。');
+              forgetPreparation((scope==='all'?fresh.articles:books).map(b=>b.id));
               let freed=0,failed=0;
               const touched=new Set();
               for(const f of latest) {
@@ -142,5 +149,5 @@ function contentActions(data,scope,active,refresh) {
         };
       });
     }
-    selectTier();
+    if(mode==='delete'&&books.length===1)confirmTier('article');else selectTier();
 }

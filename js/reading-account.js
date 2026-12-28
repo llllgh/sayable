@@ -5,12 +5,15 @@ import { serviceSetup } from './service-setup.js';
 import { usageSummary, setUsageReminder, metrics, mergeBackgroundUsage } from './reading-usage.js';
 import { backgroundStatus } from './narration-background.js';
 import {CEFR_LEVELS,normalizeEnglishLevel} from '../src/core/english-level.ts';
+import {openReadingPreferences} from './study-entry.js';
+import {page,heading,group,navRow,field,action} from './design-system.js';
 
 export function accountView(app) {
   const p=S.state.profile;
-  const row=(id,title,sub='')=>`<button class="account-row" type="button" id="${id}"><span><b>${title}</b>${sub ? '<small>'+sub+'</small>' : ''}</span><span aria-hidden="true">›</span></button>`;
-  app.innerHTML=`<section class="view account"><h1>我的</h1><div class="account-group">${row('edit-profile',esc(p.name || '个人资料'),esc(p.goal || '昵称、岗位与学习目标'))}</div>
-    <div class="account-group">${row('service','模型与语音配置')}${row('usage','调用用量')}${row('storage','存储空间')}</div></section>`;
+  const row=(id,title,hint)=>navRow(title,{id,hint});
+  app.innerHTML=page(heading('我的')+group(row('edit-profile',p.name || '个人资料',p.goal || '昵称、岗位与学习目标'))+
+    group(row('reader-prefs','阅读偏好','打开方式、旁白口音与朗读者')+row('service','模型与语音配置')+row('usage','调用用量')+row('storage','存储空间')));
+  $('#reader-prefs',app).onclick=()=>openReadingPreferences();
   $('#service',app).onclick=()=>serviceSetup();
   $('#usage',app).onclick=()=>location.hash='usage';
   $('#storage',app).onclick=()=>location.hash='storage';
@@ -18,11 +21,12 @@ export function accountView(app) {
 }
 export function profileView(app) {
   const p=S.state.profile;
-  const input=(key,label,max,placeholder)=>`<label class="profile-field"><span>${label}</span><input type="text" name="${key}" placeholder="${placeholder}" value="${esc(p[key] || '')}" maxlength="${max}"></label>`;
-  app.innerHTML=`<section class="view account"><form class="profile-editor"><div class="profile-fields">${input('name','昵称',60,'怎么称呼你')}${input('role','岗位',120,'填写岗位')}
-<label class="profile-field"><span>学习目标</span><textarea name="goal" rows="3" maxlength="500" placeholder="用于哪些工作场景？">${esc(p.goal || '')}</textarea></label>
-    <label class="profile-field"><span>英语水平（CEFR）</span><select name="level"><option value="">未填写</option>${CEFR_LEVELS.map(l=>'<option '+(l===p.englishLevel?.cefr?'selected':'')+'>'+l+'</option>').join('')}</select></label>
-    <label class="profile-field"><span>估计能认出的英语词汇量</span><input name="vocabularySize" type="number" min="1" max="100000" step="1" inputmode="numeric" placeholder="选填，如 6000" value="${esc(String(p.vocabularySize??''))}"></label></div><p class="weekly-note">听前选词只使用当前段落、英语水平和词汇量。两项均可留空。</p><button class="btn btn-pri">保存资料</button></form></section>`;
+  const input=(key,label,max,placeholder)=>field(label,`<input id="profile-${key}" type="text" name="${key}" placeholder="${placeholder}" value="${esc(p[key] || '')}" maxlength="${max}">`,{forId:'profile-'+key});
+  app.innerHTML=page(`<form class="ds-form">${input('name','昵称',60,'怎么称呼你')}${input('role','岗位',120,'填写岗位')}
+    ${field('学习目标',`<textarea id="profile-goal" name="goal" rows="2" maxlength="500" placeholder="用于哪些工作场景？">${esc(p.goal || '')}</textarea>`,{forId:'profile-goal'})}
+    ${field('英语水平（CEFR）',`<select id="profile-level" name="level"><option value="">未填写</option>${CEFR_LEVELS.map(l=>'<option '+(l===p.englishLevel?.cefr?'selected':'')+'>'+l+'</option>').join('')}</select>`,{forId:'profile-level'})}
+    ${field('估计能认出的英语词汇量',`<input id="profile-vocabulary" aria-describedby="profile-vocabulary-hint" name="vocabularySize" type="number" min="1" max="100000" step="1" inputmode="numeric" placeholder="选填，如 6000" value="${esc(String(p.vocabularySize??''))}">`,{forId:'profile-vocabulary',hint:'听前选词参考当前段落、英语水平和词汇量。后两项均可留空。'})}
+    ${action('保存资料',{variant:'primary',submit:true})}</form>`);
   $('form',app).onsubmit=async e=>{
     e.preventDefault(); const form=e.currentTarget, before={name:p.name,role:p.role,goal:p.goal,englishLevel:p.englishLevel,vocabularySize:p.vocabularySize};
     $('button',form).disabled=true;
@@ -34,9 +38,9 @@ export function profileView(app) {
   };
 }
 export function usageView(app, synced=false) {
-  if(!nativeWeeklyReading){app.innerHTML='<section class="view account"><p>Web 开发版未记录供应商用量。费用可在对应服务商的账单查看。</p></section>';return;}
+  if(!nativeWeeklyReading){app.innerHTML=page('<p class="ds-note">Web 开发版未记录供应商用量。费用可在对应服务商的账单查看。</p>');return;}
   const u=usageSummary();
-  app.innerHTML=`<section class="view account"><div class="account-group account-form"><div class="kv"><b>今日调用</b><span>${u.today} 次</span></div>
+  app.innerHTML=`<section class="ds-page"><div class="account-group account-form"><div class="kv"><b>今日调用</b><span>${u.today} 次</span></div>
     <div class="kv"><b>本月调用</b><span>${Object.values(u.totals).reduce((a,b)=>a+b,0)} 次</span></div>
     <div class="kv"><span>学习调用</span><span>${u.learning} 次</span></div><div class="kv"><span>配置测试</span><span>${u.tests} 次</span></div>
     ${u.legacy?'<div class="kv"><span>旧版未分类</span><span>'+u.legacy+' 次</span></div>':''}

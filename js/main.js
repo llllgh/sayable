@@ -9,16 +9,18 @@ import { leaveWeeklyReading, viewWeeklyReading } from './weekly-reading.js';
 import { initializeReadingPlatform } from './reading-platform.js';
 import {chooseEntry,entryPreference} from './study-entry.js';
 import { Capacitor } from '@capacitor/core';
+import {initializePreparation} from './reading-preparation.js';
+import {routeNavigation} from './design-system.js';
 
 async function start() {
   const app = $('#app');
-  app.innerHTML = '<div class="view"><div class="card flat"><div class="think"><span class="dots"><i></i><i></i><i></i></span><span>正在打开本地数据…</span></div></div></div>';
+  app.innerHTML = '<p class="ds-note" role="status">正在打开本地数据…</p>';
 
   try {
     await S.load();
   } catch (error) {
     console.error('startup failed', error);
-    app.innerHTML = '<div class="view"><div class="card rose"><p class="zh" style="font-weight:600">本地数据无法打开</p><p class="sub zh" id="startup-error" style="margin-top:8px"></p></div></div>';
+    app.innerHTML = '<section class="ds-page" role="alert"><h1>本地数据无法打开</h1><p class="ds-note" id="startup-error"></p></section>';
     $('#startup-error').textContent = error instanceof Error ? error.message : String(error);
     throw error;
   }
@@ -37,12 +39,13 @@ async function renderRoute() {
     if (on) link.setAttribute('aria-current','page'); else link.removeAttribute('aria-current');
   }
   app.dataset.route = route;
-  const sectionTitle = new Map([['profile','个人资料'],['usage','调用用量'],['storage','存储空间']]).get(route);
-  $('#account-nav').hidden = !sectionTitle;
-  $('#account-nav h1').textContent = sectionTitle || '';
-  $('#topbar .tb-title').hidden = Boolean(sectionTitle);
-  $('#shelf-back').hidden = !route.startsWith('read/');
+  routeNavigation(route);
   window.scrollTo(0, 0);
+  if (import.meta.env.DEV && route === 'design') {
+    const {gallery}=await import('./design-gallery.js');
+    if(active()) gallery(app);
+    return;
+  }
   if (route === 'import') return importArticle(app, active);
   if (route === 'storage') return storageView(app, active);
   if (route === 'me') return accountView(app);
@@ -77,9 +80,20 @@ function showRoute() {
   renderRoute().catch(error => { app.textContent = '无法打开本机书架：' + error.message; });
 }
 $$('#sheet [data-close]').forEach(el => el.onclick = () => closeSheet());
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { closeSheet(); return; }
+  // Embedded previews can forward ⌘A without the macOS selectAll editing command.
+  if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing ||
+      e.defaultPrevented || e.key.toLowerCase() !== 'a') return;
+  const field = e.target;
+  if (field !== document.activeElement || !(field instanceof HTMLTextAreaElement ||
+      (field instanceof HTMLInputElement && ['text','search','url','tel','email','password'].includes(field.type)))) return;
+  field.select();
+  e.preventDefault();
+});
 window.addEventListener('hashchange', showRoute);
 showRoute();
+initializePreparation();
 await initializeReadingPlatform();
 if (!import.meta.env.DEV && !Capacitor.isNativePlatform() && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});

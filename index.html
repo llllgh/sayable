@@ -26,13 +26,10 @@
       </svg>
       <strong>Locue</strong>
     </a>
-    <a id="shelf-back" hidden href="#home" aria-label="返回书架"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>书架</a>
-    <span class="reading-nav-title">精读</span>
-    <button id="reader-options" popovertarget="reader-menu" aria-label="文章选项" hidden>···</button>
-    <div id="account-nav" hidden>
-      <a href="#me" aria-label="返回我的"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 4-8 8 8 8"/></svg></a>
-      <h1></h1>
-    </div>
+    <a class="nav-back" id="nav-back" hidden href="#home"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg><span></span></a>
+    <h1 class="nav-title" hidden></h1>
+    <span class="reading-nav-title" hidden>精读</span>
+    <button class="btn-text" id="reader-options" aria-haspopup="dialog" aria-label="文章工具" hidden>更多</button>
   </header>
 
   <main id="app" role="main"></main>
@@ -43,9 +40,9 @@
 
   <div id="sheet" class="sheet" aria-hidden="true" inert>
     <div class="sheet-scrim" data-close></div>
-    <section class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <section class="sheet-panel" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="sheet-title">
       <div class="sheet-grip" data-close></div>
-      <div class="sheet-head"><h3 id="sheet-title"></h3><button class="x" data-close aria-label="关闭">✕</button></div>
+      <div class="sheet-head"><h2 id="sheet-title"></h2><button class="x" data-close aria-label="关闭">✕</button></div>
       <div class="sheet-body" id="sheet-body"></div>
     </section>
   </div>

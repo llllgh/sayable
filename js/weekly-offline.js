@@ -1,4 +1,5 @@
 import { $, esc } from './ui.js';
+import {accents,indiaVoices,narrationId,narrationPrompt} from './narration-accent.js';
 import { weeklyHash } from './weekly-source.js';
 import { estimateWeeklyBatch } from './weekly-batch.js';
 import {studyWork} from './weekly-analysis.js';
@@ -7,9 +8,10 @@ import {hasBackgroundNarration,backgroundActive,backgroundStatus,startBackground
 import {withAudioCleanup} from './reading-space.js';
 import {weeklyConfig} from './weekly-config.js';
 import {mergeBackgroundUsage} from './reading-usage.js';
+import {navigation} from './design-system.js';
 
 // Selection uses article positions; file ownership, billing and verification use text hashes.
-export function offlinePanel({app,episode,articleId,pos,focus,blind=()=>false,save,inspect,generate,analyse,pricing,native,alive,back,jump,signal}) {
+export function offlinePanel({app,episode,articleId,pos,focus,accent,voice,blind=()=>false,save,inspect,generate,analyse,pricing,native,alive,back,jump,signal}) {
   const selected=new Set((pos.offlineSelection ?? [pos.index]).filter(i=>episode.paragraphs[i]));
   const failures=pos.offlineFailures ??= {};
   const textErrors=pos.studyFailures ??= {};
@@ -18,7 +20,7 @@ export function offlinePanel({app,episode,articleId,pos,focus,blind=()=>false,sa
   let rows=[], config={}, phase='scan', paused=false, visible=false, notice='', scanned=false, wake;
   const background=native&&hasBackgroundNarration();
   let remote={}, refreshTimer, watching=false, remoteErrors=0, userPaused=false;
-  const ownJob=()=>remote.article===articleId;
+  const ownJob=()=>remote.article===articleId&&(remote.accent||'us')===accent()&&(remote.voice||'')===voice();
   const busy=()=>phase==='running'||backgroundActive(remote);
   const active=()=>visible && alive();
   const exit=()=>{paused=true;visible=false;clearTimeout(refreshTimer);back();};
@@ -34,8 +36,8 @@ export function offlinePanel({app,episode,articleId,pos,focus,blind=()=>false,sa
     await Promise.all(Array.from({length:Math.min(next.length,5)},async()=>{
       while(alive() && offset<next.length) {
         const r=next[offset++];
-        r.id=await weeklyHash(r.p.text);
-        if(!distinct.has(r.id)) distinct.set(r.id,Promise.all([inspect(r.id),studyState(r.id,clipFiles)]).then(([a,b])=>({...a,...b})));
+        r.id=await weeklyHash(r.p.text);r.audioId=accent()==='us'?r.id:await narrationId(r.p.text,accent(),voice());
+        if(!distinct.has(r.id)) distinct.set(r.id,Promise.all([inspect(r.audioId),studyState(r.id,clipFiles)]).then(([a,b])=>({...a,...b})));
         Object.assign(r,await distinct.get(r.id));
       }
     }));
@@ -48,10 +50,10 @@ export function offlinePanel({app,episode,articleId,pos,focus,blind=()=>false,sa
     const en=brief?.en || r.p.sentences[0];
     const zh=brief?.zh || data?.point || tr;
     const status=r.status==='ready' ? offlineLabel+(r.meta?.cuts?.length!==r.p.sentences.length+1?' · 仅整段':'')
-      : r.status==='pending'?'上次生成待恢复':r.status==='mismatch'?'录音已保留 · 未通过核对':failures[r.id] ? (r.status==='verify'?'待核对':'未就绪') : r.status==='verify'?'已下载 · 待核对':'未生成';
+      : r.status==='pending'?'上次生成待恢复':r.status==='mismatch'?'录音已保留 · 未通过核对':failures[r.audioId] ? (r.status==='verify'?'待核对':'未就绪') : r.status==='verify'?'已下载 · 待核对':'未生成';
     return `<div class="offline-row"><label><input type="checkbox" data-pick="${r.index}" ${selected.has(r.index)?'checked':''} ${busy()?'disabled':''}>
       <span><b>${listId(r.index)}</b> <small>旁白：${status} · 解析：${r.textReady?'已就绪':r.analysis?.incomplete?'待补解析':r.analysis?'待补发音':'未准备'}</small>${blind()?'':'<span lang="en">'+esc(en)+'</span><span lang="zh-CN">'+(zh?(!brief && !data?.point?'原段译文：':'')+esc(zh):'英文原文节选 · 尚无中文大意')+'</span>'}</span></label>
-      ${r.status==='mismatch'?'<p class="weekly-note">转写与原文有差异。可先核对已有录音，无需重新生成。</p>':failures[r.id] && r.status!=='ready'?'<p class="weekly-note">'+esc(failures[r.id])+'</p>':''}
+      ${r.status==='mismatch'?'<p class="weekly-note">转写与原文有差异。可先核对已有录音，无需重新生成。</p>':failures[r.audioId] && r.status!=='ready'?'<p class="weekly-note">'+esc(failures[r.audioId])+'</p>':''}
       ${textErrors[r.id] && !r.textReady?'<p class="weekly-note">'+esc(textErrors[r.id])+'</p>':''}
       ${r.status==='mismatch'&&!busy()?'<button class="btn-text" data-verify="'+r.index+'">重新核对 · 仅转写计费</button> <button class="btn-text" data-regenerate="'+r.index+'">重新生成旁白 · 计费</button>':''}
       ${r.status==='pending'&&!busy()&&ownJob()&&remote.phase==='error'&&remote.retryIndex===r.index?'<button class="btn-text" data-replace-pending="'+r.index+'">放弃上次结果，重新生成 · 计费</button>':''}
@@ -77,12 +79,13 @@ export function offlinePanel({app,episode,articleId,pos,focus,blind=()=>false,sa
   }
   function draw(){
     if(!active()) return;
+    navigation({title:'准备文章',parent:'read/'+articleId,backLabel:'精读',onBack:exit});
     app.innerHTML=`<section class="view weekly-reading offline-view">
-      <header class="shelf-head"><h1>准备文章</h1><button class="btn-text" id="offline-back">返回精读</button></header>
       <p class="offline-summary">${scanned?`旁白 ${readyCount()} / ${rows.length} 段 · 解析 ${rows.filter(r=>r.textReady).length} / ${rows.length} 段`:'正在检查本机内容…'}</p>
       <p role="status" class="weekly-note">${esc(notice)}</p>
       ${!scanned?'<button class="btn-text" id="offline-recheck">重新检查</button>':`<fieldset class="study-types"><legend>准备内容</legend>
-      <label><input type="checkbox" data-type="audio" ${types.audio?'checked':''}><span><b>段落旁白</b><small>英文原文录音，支持离线精听</small></span></label>
+      <label><input type="checkbox" data-type="audio" ${types.audio?'checked':''}><span><b>段落旁白</b><small>Seed Audio 1.5 · 英文原文录音</small></span></label>
+      <small>旁白：${accents[accent()][0]}${voice()?' · '+indiaVoices[voice()][0]:''}</small>
       <label><input type="checkbox" data-type="text" ${types.text?'checked':''}><span><b>文章解析</b><small>逐句中英对照、重点词、音标、释义和双语例句${native?'；词句发音在手机上生成':''}</small></span></label>${native?`<label><input type="checkbox" data-type="clips" ${types.clips?'checked':''}><span>本机词句发音</span></label>`:''}</fieldset><div class="offline-tools">
       <button class="btn-text" data-select="current">当前段</button><button class="btn-text" data-select="next">从当前段起 5 段</button></div>
       <div class="offline-choice"><p class="weekly-note" id="offline-choice"></p>
@@ -90,7 +93,6 @@ export function offlinePanel({app,episode,articleId,pos,focus,blind=()=>false,sa
       ${busy()&&(!backgroundActive(remote)||ownJob())?'<button class="btn btn-ghost" id="offline-pause" '+(remote.phase==='pausing'?'disabled':'')+'>暂停</button>':''}
       </div><p class="weekly-note">${background?'旁白可在后台继续；文章解析和本机词句发音需要保持应用打开。':'准备时请保持页面打开。离开或断网后可继续，已就绪的录音会跳过。'}</p>
       <details id="offline-custom" ${choicesOpen?'open':''}><summary>自选段落与查看详情</summary><div class="offline-tools"><button class="btn-text" data-select="all">全选</button><button class="btn-text" data-select="none">清空</button></div>${rows.map((r,i)=>(r.p.section&&r.p.section!==rows[i-1]?.p.section?'<h3>'+esc(r.p.section)+'</h3>':'')+rowText(r)).join('')}</details>`}</section>`;
-    $('#offline-back',app).onclick=exit;
     if(!scanned){$('#offline-recheck',app).onclick=open;return;}
     $('#offline-custom',app).ontoggle=e=>{if(e.target.isConnected)choicesOpen=e.target.open;};
     for(const el of app.querySelectorAll('[data-select]')){
@@ -98,7 +100,7 @@ export function offlinePanel({app,episode,articleId,pos,focus,blind=()=>false,sa
       el.onclick=()=>{selected.clear(); for(const r of rows) if(el.dataset.select==='all' || el.dataset.select==='current' && r.index===pos.index || el.dataset.select==='next' && r.index>=pos.index && r.index<pos.index+5) selected.add(r.index);
         remember();draw();};
     }
-    for(const el of app.querySelectorAll('[data-regenerate]'))el.onclick=async()=>{const r=rows[+el.dataset.regenerate];if(!window.confirm('为'+listId(r.index)+'重新付费生成旁白？'))return;phase='running';draw();try{await generate(r.p,r.id,true);delete failures[r.id]}catch(e){failures[r.id]=e.message}finally{phase='idle';await open()}};
+    for(const el of app.querySelectorAll('[data-regenerate]'))el.onclick=async()=>{const r=rows[+el.dataset.regenerate];if(!window.confirm('为'+listId(r.index)+'重新付费生成旁白？'))return;phase='running';draw();try{await generate(r.p,r.audioId,true);delete failures[r.audioId]}catch(e){failures[r.audioId]=e.message}finally{phase='idle';await open()}};
     for(const el of app.querySelectorAll('[data-verify]'))el.onclick=()=>void run(Number(el.dataset.verify));
     for(const el of app.querySelectorAll('[data-replace-pending]'))el.onclick=()=>{
       const i=Number(el.dataset.replacePending);
@@ -121,7 +123,7 @@ export function offlinePanel({app,episode,articleId,pos,focus,blind=()=>false,sa
   }
   function remember(){pos.offlineSelection=[...selected];save();}
   function remoteMessage(s){
-    if(!ownJob())return backgroundActive(s)?'另一篇文章正在后台准备旁白。':'';
+    if(!ownJob())return backgroundActive(s)?'另一组旁白正在后台准备。':'';
     return (backgroundActive(s)?'旁白 '+s.done+' / '+s.total+' 段 · ':'')+s.message;
   }
   async function syncRemote(){
@@ -135,9 +137,9 @@ export function offlinePanel({app,episode,articleId,pos,focus,blind=()=>false,sa
       for(const index of next.indices?.slice(from,to)||[]){
         const r=rows[index];
         if(!r)continue;
-        const result=await inspect(r.id);
+        const result=await inspect(r.audioId);
         mirror(r.id,result);
-        if(result.status==='ready')delete failures[r.id];
+        if(result.status==='ready')delete failures[r.audioId];
       }
     }
     if(active()&&(previous.id!==next.id||previous.phase!==next.phase||previous.message!==next.message||previous.done!==next.done||previous.failed!==next.failed)){
@@ -166,9 +168,9 @@ export function offlinePanel({app,episode,articleId,pos,focus,blind=()=>false,sa
         const settings=await weeklyConfig();
         remote=await withAudioCleanup(async()=>{
           mergeBackgroundUsage(await backgroundStatus());
-          if(replaceIndex!==undefined)await resetPendingNarration(rows[replaceIndex].id);
+          if(replaceIndex!==undefined)await resetPendingNarration(rows[replaceIndex].audioId);
           return startBackground({article:articleId,region:settings.region,model:settings.model,arkKey:settings.arkApiKey,speechKey:settings.speechApiKey,
-            rows:audioRows.map(({id,index,p})=>({id,index,text:p.text,sentences:p.sentences,verifyOnly:verifyIndex!==undefined}))});
+            rows:audioRows.map(({audioId:id,index,p})=>({id,index,accent:accent(),voice:voice(),prompt:narrationPrompt(p.text,accent(),voice()),text:p.text,sentences:p.sentences,verifyOnly:verifyIndex!==undefined}))});
         });
         notice=remoteMessage(remote);draw();
         if(userPaused)await pauseBackground(remote.id);
@@ -190,19 +192,19 @@ export function offlinePanel({app,episode,articleId,pos,focus,blind=()=>false,sa
           }
           if(!task.audio)continue;
           if(navigator.onLine===false){notice='尚无本段旁白，请联网后继续。';stopped=true;break;}
-          delete failures[r.id];
+          delete failures[r.audioId];
           notice='正在准备'+listId(r.index)+'…';draw();
           try {
-            const before=await inspect(r.id);
+            const before=await inspect(r.audioId);
             if(verifyIndex!==undefined&&!['verify','mismatch','ready'].includes(before.status))throw Error('本机录音已不可用；未提交新的生成请求。');
-            if(before.status!=='ready' && active() && !paused) await generate(r.p,r.id,false,verifyIndex!==undefined);
-            const after=await inspect(r.id);mirror(r.id,after);
+            if(before.status!=='ready' && active() && !paused) await generate(r.p,r.audioId,false,verifyIndex!==undefined);
+            const after=await inspect(r.audioId);mirror(r.id,after);
             if(after.status!=='ready'){if(paused || !active()) break;throw Error('未通过本机文件检查');}
-            delete failures[r.id];save();
+            delete failures[r.audioId];save();
           } catch(e){
             const reason=e.message || '准备失败';
-            const after=await inspect(r.id).catch(()=>null);if(after) mirror(r.id,after);
-            failures[r.id]=reason;save();
+            const after=await inspect(r.audioId).catch(()=>null);if(after) mirror(r.id,after);
+            failures[r.audioId]=reason;save();
             if(e.code==='WEEKLY_NARRATION_MISMATCH' || e.status===422){rejected++;continue;}
             notice=listId(r.index)+'：'+reason+(after?.status==='verify'?' 录音已保留，继续时仅核对。':' 已停止，不会自动重试。');stopped=true;break;
           }

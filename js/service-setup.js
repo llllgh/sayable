@@ -11,7 +11,6 @@ import { serviceFailure, validateServiceDraft } from './service-checks.js';
 import { bindSecretVisibility, secretInputHTML } from './secret-input.js';
 import { trackReadingCall } from './reading-usage.js';
 import { sharesGeminiKey } from './weekly-gemini.js';
-import './service-setup.css';
 
 const sample = 'Your voice practice is ready.';
 const regionLabel = r => r === 'cn' ? '中国大陆' : '海外';
@@ -188,7 +187,7 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
         '<button type="button" class="btn btn-sm btn-ghost" id="setup-test-all">全部测试</button></div>' +
         '<p class="tiny">用固定短句验证，不发送学习内容、不修改配置。测试可能产生少量用量。</p>' +
         checks.filter(([id]) => nativeWeeklyReading ? !['text','tts'].includes(id) : id === 'text').map(row).join('') +
-        '</section><div class="row setup-actions">' +
+        '</section><div class="ds-actions setup-actions">' +
         (back ? '<button type="button" class="btn btn-ghost" id="setup-back">返回设置</button>' : '') +
         '<button type="button" class="btn btn-pri grow" id="setup-save">保存配置</button></div>';
       get('url').value = form.url;
@@ -414,6 +413,7 @@ export function serviceSetup(onSave, { field, message, check, back } = {}) {
         if (S.storageError()) throw new Error('Storage write failed');
         if (live()) closeSheet();
         onSave?.();
+        window.dispatchEvent(new Event('reading-services-saved'));
         toast('配置已保存');
       } catch {
         if (live()) {
