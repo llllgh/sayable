@@ -12,11 +12,28 @@ public class ReadingSourcePlugin extends Plugin {
     private final ExecutorService pool=Executors.newFixedThreadPool(3);
     private final OkHttpClient http=new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(15,TimeUnit.SECONDS).readTimeout(40,TimeUnit.SECONDS).callTimeout(3,TimeUnit.MINUTES).build();
-    private static boolean allowed(HttpUrl u,boolean page){
+    static boolean allowed(HttpUrl u){
         if(u==null||!u.isHttps()||u.port()!=443||!u.username().isEmpty()||!u.password().isEmpty())return false;
-        String h=u.host(), p=u.encodedPath();
-        if(page)return h.equals("developers.openai.com")&&p.startsWith("/cookbook/examples/")||h.equals("www.anthropic.com")&&p.startsWith("/research/");
-        return h.equals("assets.claude.com")||h.equals("developers.openai.com")&&p.startsWith("/cookbook/assets/")||h.equals("www.anthropic.com")&&p.startsWith("/images/");
+        return !isPrivateHost(u.host());
+    }
+    private static boolean isPrivateHost(String h){
+        if(h==null||h.isEmpty())return true;
+        h=h.toLowerCase(java.util.Locale.ROOT);
+        if(h.endsWith("."))h=h.substring(0,h.length()-1);
+        if(h.equals("localhost")||h.endsWith(".localhost")||h.endsWith(".local")||h.endsWith(".internal"))return true;
+        if(h.contains(":"))return !h.matches("[23][0-9a-f]{3}:.*");
+        if(!h.contains("."))return true;
+        String[] parts=h.split("\\.");
+        if(parts.length!=4)return false;
+        int[] octets=new int[4];
+        for(int i=0;i<4;i++){
+            if(!parts[i].matches("\\d{1,3}"))return false;
+            octets[i]=Integer.parseInt(parts[i]);
+            if(octets[i]>255)return true;
+        }
+        int a=octets[0],b=octets[1];
+        return a==0||a==10||a==127||a>=224
+            ||(a==169&&b==254)||(a==172&&b>=16&&b<=31)||(a==192&&b==168);
     }
     @PluginMethod public void fetch(PluginCall call){pool.execute(()->{
         boolean page=call.getBoolean("page",false);
@@ -24,8 +41,11 @@ public class ReadingSourcePlugin extends Plugin {
         try {
             HttpUrl url=HttpUrl.parse(call.getString("url",""));
             for(int i=0;i<4;i++){
-                if(!allowed(url,page))throw new IOException("不支持这个来源");
-                Request req=new Request.Builder().url(url).header("User-Agent","Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/132.0 Mobile Safari/537.36").build();
+                if(!allowed(url))throw new IOException("不支持这个来源");
+                Request req=new Request.Builder().url(url)
+                    .header("User-Agent","Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36")
+                    .header("Accept","text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    .header("Accept-Language","en-US,en;q=0.9").build();
                 try(Response res=http.newCall(req).execute()){
                     if(res.isRedirect()){String loc=res.header("Location");url=loc==null?null:url.resolve(loc);continue;}
                     if(!res.isSuccessful()||res.body()==null)throw new IOException("原站返回 HTTP "+res.code());
@@ -50,7 +70,7 @@ public class ReadingSourcePlugin extends Plugin {
                         while((n=in.read(buf))!=-1){count+=n;if(count>limit)throw new IOException("资源超过下载上限");out.write(buf,0,n);}
                     }
                     if(count==0)throw new IOException("原站返回空内容");
-                    if(page)call.resolve(new JSObject().put("html",html.toString("UTF-8")));
+                    if(page)call.resolve(new JSObject().put("html",html.toString("UTF-8")).put("url",url.toString()));
                     else{if(!tmp.renameTo(dest))throw new IOException("保存文件失败");call.resolve(new JSObject().put("bytes",count));}
                     return;
                 }
@@ -59,5 +79,17 @@ public class ReadingSourcePlugin extends Plugin {
         }catch(Exception e){call.reject("读取失败："+(e instanceof IOException?e.getMessage():"地址或资源无效"));}
         finally{if(tmp!=null)tmp.delete();}
     });}
-    @Override protected void handleOnDestroy(){http.dispatcher().cancelAll();pool.shutdown();super.handleOnDestroy();}
+    private ArticleWebPage current;
+    @PluginMethod public void render(PluginCall call){getActivity().runOnUiThread(()->{
+        if(current!=null)current.cancel();
+        ArticleWebPage page=new ArticleWebPage(getActivity(),call,()->current=null);
+        current=page;
+        page.start();
+    });}
+    @PluginMethod public void cancelRender(PluginCall call){getActivity().runOnUiThread(()->{
+        if(current!=null&&current.matches(call.getString("token","")))current.cancel();
+        call.resolve();
+    });}
+    @Override protected void handleOnStop(){if(current!=null)current.cancel();super.handleOnStop();}
+    @Override protected void handleOnDestroy(){if(current!=null)current.cancel();http.dispatcher().cancelAll();pool.shutdown();super.handleOnDestroy();}
 }

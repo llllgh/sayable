@@ -1,9 +1,11 @@
 import { defineConfig, loadEnv } from 'vite';
 import { weeklyReadingLocal } from './scripts/weekly-reading-local.js';
 
+import { readingSourceLocal } from './scripts/reading-source-local.js';
+
 export default defineConfig(({ command, mode }) => {
   return {
-    plugins: command === 'serve' ? [weeklyReadingLocal(process.cwd(), loadEnv(mode, process.cwd(), ''))] : [],
+    plugins: command === 'serve' ? [readingSourceLocal(),weeklyReadingLocal(process.cwd(), loadEnv(mode, process.cwd(), ''))] : [],
     publicDir: 'public',
     build: {
       outDir: 'www',

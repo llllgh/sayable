@@ -1,62 +1,88 @@
 import {Capacitor,registerPlugin} from '@capacitor/core';
 import {Filesystem,Directory} from '@capacitor/filesystem';
 import {parseWeeklySource,weeklyHash,validateWeeklySource} from './weekly-source.js';
+import {normalizeSourceURL,extractArticleDocument,walkArticle} from './article-extract.js';
 import {esc} from './ui.js';
+import {withAudioWrite} from './reading-space.js';
 
-const api=registerPlugin('ReadingSource'),directory=Directory.Data;
-export function sourceURL(value){
-  try{const u=new URL(value);if(u.protocol!=='https:'||u.port||u.username||u.password)return '';
-    if(!(u.hostname==='developers.openai.com'&&/^\/cookbook\/examples\/[\w/-]+$/i.test(u.pathname)||u.hostname==='www.anthropic.com'&&/^\/research\/[\w-]+\/?$/.test(u.pathname)))return '';
-    return u.origin+u.pathname.replace(/\/$/,'');
-  }catch{return '';}
-}
-const squash=s=>s.replace(/\s+/g,' ').trim();
-export async function fetchSource(url){
-  const {html}=await api.fetch({url,page:true});
-  // Detached template: nothing from the source document executes or loads.
-  const tpl=document.createElement('template');tpl.innerHTML=html;
-  const doc=tpl.content,article=doc.querySelector('article'), title=squash(doc.querySelector('h1')?.textContent||'');
-  if(!article||!title)throw Error('未找到原文，可能是站点验证页。');
-  const lines=['# '+title], assets=[],extras=[], seen=new Map();let blocks=0;
-  const chapter=/anthropic\.com/.test(new URL(url).host)?3:2;
-  async function walk(n){
-    if(n.nodeType!==1)return;
-    const tag=n.localName;
-    if(['nav','script','style','svg','button','h1','figcaption','noscript','aside','footer','template'].includes(tag))return;
-    const add=(kind,value)=>extras.push({after:blocks-1,kind,value});
-    if(['img','video','audio'].includes(tag)){
-      const src=n.getAttribute('src')||n.querySelector('source')?.getAttribute('src');if(!src)return;
-      const u=new URL(src,url);if(u.protocol!=='https:')return;
-      let i=seen.get(u.href);
-      if(i==null){i=assets.length;seen.set(u.href,i);
-        const ext=(u.searchParams.get('fm')||u.pathname.split('.').pop()).toLowerCase(),kind=tag==='img'?'image':tag;
-        const fmt=/^(png|jpe?g|webp|gif|avif|wav|mp3|m4a|ogg|mp4|webm)$/.test(ext)?ext:{image:'png',audio:'wav',video:'mp4'}[kind];
-        assets.push({url:u.href,name:await weeklyHash(u.href)+'.'+fmt,kind});}
-      add('asset',{i,caption:squash(n.closest('figure')?.querySelector('figcaption')?.textContent||n.getAttribute('alt')||'')});return;
-    }
-    if(tag==='iframe'){const u=new URL(n.getAttribute('src')||'',url);if(u.protocol==='https:')add('link',u.href);return;}
-    if(tag==='pre'){add('code',n.textContent);return;}
-    if(tag==='table'){add('table',[...n.querySelectorAll('tr')].map(row=>[...row.cells].map(c=>squash(c.textContent))));return;}
-    if(/^(p|li|blockquote|h[2-6])$/.test(tag)&&!n.querySelector('img,video,audio,iframe,table,p,li,pre')){
-      const t=squash(n.textContent);if(!t||t===title)return;
-      const line=/^h/.test(tag)?'#'.repeat(+tag[1]<=chapter?2:3)+' '+t:t;
-      // Count exactly the text blocks the legacy reader will construct.
-      const part=parseWeeklySource('# '+title+'\n\n'+line,{titles:[]});
-      if(part.reader.blocks.length){lines.push(line);blocks+=part.reader.blocks.length;}
-      return;
-    }
-    for(const child of n.children)await walk(child);
+const native=Capacitor.getPlatform()==='android',directory=Directory.Data;
+const webFallback=()=>Object.assign(Error('请打开原文，复制英文正文后粘贴到这里。'),{code:'PASTE_ORIGINAL'});
+const webClient={
+  async fetch({url,page,kind,limit,book,name},signal){
+    if(!import.meta.env.DEV)throw webFallback();
+    const r=await fetch('/__reading-source',{method:'POST',signal,headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({url,kind:page?'page':kind,limit})});
+    if(!r.ok)throw Error((await r.json().catch(()=>null))?.error||'未能读取原文，请稍后重试');
+    if(page)return r.json();
+    const data=await r.blob();
+    await Filesystem.writeFile({directory,path:`${folder(book)}/${name}`,recursive:true,data});
+    return {bytes:data.size};
   }
-  await walk(article);const raw=lines.join('\n\n');validateWeeklySource(raw);
-  const parsed=parseWeeklySource(raw,{titles:[]});if(!parsed.paragraphs.length||blocks!==parsed.reader.blocks.length)throw Error('未能可靠解析文章结构');
-  if(assets.length>200)throw Error('原文媒体数量超过上限');
-  return {raw,title,source:{url,assets,extras}};
+};
+const api=native?registerPlugin('ReadingSource'):webClient;
+export function sourceURL(value){return normalizeSourceURL(value);}
+async function parsePage({html,url},identity,manual=false){
+  const {root,title,doc}=extractArticleDocument(html,url,{manual});
+  const {lines,assets,extras}=await walkArticle(root,doc,{url,title,hash:weeklyHash});
+  const raw=['# '+title,...lines].join('\n\n');validateWeeklySource(raw);
+  const parsed=parseWeeklySource(raw,{titles:[]});
+  const blocks=lines.reduce((count,line)=>{
+    const part=parseWeeklySource('# '+title+'\n\n'+line,{titles:[]});
+    return count+part.reader.blocks.length;
+  },0);
+  if(!parsed.paragraphs.length||blocks!==parsed.reader.blocks.length)throw Error('未能可靠解析文章结构');
+  return {raw,title,source:{url:identity,assets,extras}};
+}
+
+/** One tap: direct HTML first; render once on an extraction miss. Manual opening requires a reader tap. */
+export async function fetchSource(input,{manual=false,status=()=>{},signal,client=api}={}){
+  const identity=sourceURL(input);
+  if(!identity)throw Error('只支持公开 HTTPS 文章链接');
+  const url=new URL(input).href;
+  const check=()=>{if(signal?.aborted)throw new DOMException('已取消导入','AbortError');};
+  const limit=e=>/超过.{0,16}上限|网页过大/.test(e.message);
+  check();
+  // The server never receives a fragment route: its HTML belongs to the shell, not the requested chapter.
+  if(!manual&&!/^#!?\//.test(new URL(url).hash)){
+    const page=client===webClient?await client.fetch({url,page:true},signal):await client.fetch({url,page:true});
+    check();
+    try{return await parsePage({...page,url:page.url||url},identity);}
+    catch(e){
+      if(limit(e))throw e;
+      if(client===webClient){
+        try{return await parsePage({...page,url:page.url||url},identity,true);}catch(err){if(limit(err))throw err;throw webFallback();}
+      }
+      if(!/<script\b/i.test(page.html))throw Object.assign(Error('原文较短或结构不明确，可打开原文后导入。'),{code:'OPEN_ORIGINAL'});
+    }
+  }
+  check();
+  if(client===webClient)throw webFallback();
+  status(manual?'请在原网页中确认正文。':'正在加载网页正文…');
+  const token=crypto.randomUUID(),cancel=()=>{void client.cancelRender({token}).catch(()=>{});};
+  signal?.addEventListener('abort',cancel,{once:true});
+  try{
+    const page=await client.render({url,token,manual});
+    check();
+    try{return await parsePage(page,manual?(sourceURL(page.url)||identity):identity,manual);}
+    catch(e){
+      if(limit(e))throw e;
+      throw Object.assign(Error(manual?'当前页面未找到可导入的英文正文，可直接粘贴正文。':'未能自动读取，可打开原文或直接粘贴正文。'),{code:'OPEN_ORIGINAL'});
+    }
+  }finally{signal?.removeEventListener('abort',cancel);}
 }
 const folder=id=>'reading-original/'+id;
 export async function originalFiles(book){
   if(!book.source)return [];
   try{return (await Filesystem.readdir({directory,path:folder(book.id)})).files.filter(f=>f.type==='file');}
   catch(e){if(e.code==='OS-PLUG-FILE-0008'||/not exist|not found|no such/i.test(e.message))return [];throw e;}
+}
+const downloads=new Map();
+export const downloadingOriginals=id=>downloads.has(id);
+export function startOriginalDownload(book,progress){
+  if(!downloads.has(book.id))downloads.set(book.id,withAudioWrite(()=>downloadOriginals(book,progress),{narration:false}).finally(()=>{
+    downloads.delete(book.id);window.dispatchEvent(new CustomEvent('reading-media',{detail:book.id}));
+  }));
+  return downloads.get(book.id);
 }
 export async function downloadOriginals(book,progress=()=>{}){
   const existing=new Map((await originalFiles(book)).map(f=>[f.name,f.size]));let bytes=[...existing.values()].reduce((a,b)=>a+b,0),saved=0;
@@ -69,9 +95,19 @@ export async function downloadOriginals(book,progress=()=>{}){
   }
   return {saved,errors};
 }
-export async function sourceRenderer(book,episode){
+export async function sourceRenderer(book,episode,signal){
   if(!book.source)return null;
-  const files=new Map((await originalFiles(book)).map(f=>[f.name,Capacitor.convertFileSrc(f.uri)]));
+  const files=new Map(),objectURLs=[];
+  for(const f of await originalFiles(book)){
+    if(signal?.aborted)break;
+    if(native)files.set(f.name,Capacitor.convertFileSrc(f.uri));
+    else{
+      const {data}=await Filesystem.readFile({directory,path:`${folder(book.id)}/${f.name}`});
+      if(data instanceof Blob){const u=URL.createObjectURL(data);objectURLs.push(u);files.set(f.name,u);}
+    }
+  }
+  const release=()=>{objectURLs.splice(0).forEach(u=>URL.revokeObjectURL(u));signal?.removeEventListener('abort',release);};
+  if(signal?.aborted)release();else if(objectURLs.length)signal?.addEventListener('abort',release,{once:true});
   const groups=new Map(),byParagraph=new Map();
   for(const x of book.source.extras){
     let html='';
@@ -86,5 +122,5 @@ export async function sourceRenderer(book,episode){
     if(episode.reader.blocks[x.after]?.kind==='heading')j=episode.paragraphs.findIndex(p=>p.blockIndex>x.after);
     j=Math.max(0,j);byParagraph.set(j,(byParagraph.get(j)||'')+html);
   }
-  return {missing:book.source.assets.filter(a=>!files.has(a.name)).length,after:i=>groups.get(i)||'',at:i=>byParagraph.get(i)||''};
+  return {release,missing:book.source.assets.filter(a=>!files.has(a.name)).length,after:i=>groups.get(i)||'',at:i=>byParagraph.get(i)||''};
 }
