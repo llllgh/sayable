@@ -1,0 +1,37 @@
+name: Locue UI
+on:
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'css/**'
+      - 'js/**'
+      - 'scripts/design*'
+      - 'tests/design-goldens/**'
+      - 'playwright.design.config.mjs'
+      - 'package*.json'
+      - '.github/workflows/design.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  layout-and-pixels:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install chromium --only-shell
+      - run: npm run design:check
+        env:
+          DESIGN_PIXELS: '1'
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: design-differences
+          path: test-results/design/
+          retention-days: 7

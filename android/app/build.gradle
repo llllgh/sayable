@@ -33,7 +33,8 @@ android {
     }
     buildTypes {
         debug {
-            if (project.hasProperty('locuePreview')) applicationIdSuffix ".geminitest"
+            if (project.hasProperty('locueDesignQA')) applicationIdSuffix ".designqa"
+            else if (project.hasProperty('locuePreview')) applicationIdSuffix ".geminitest"
         }
         release {
             minifyEnabled false

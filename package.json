@@ -13,6 +13,9 @@
     "check": "tsc --noEmit && vite build",
     "test": "vitest run",
     "test:watch": "vitest",
+    "design:check": "playwright test -c playwright.design.config.mjs",
+    "design:visual": "DESIGN_PIXELS=1 playwright test -c playwright.design.config.mjs --project=390",
+    "design:android": "bash scripts/design-android.sh",
     "cap:sync": "npm run build && cap sync",
     "android": "npm run build && cap sync android && cap open android",
     "android:debug": "bash scripts/android.sh debug",
@@ -38,6 +41,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^8.7.1",
+    "@playwright/test": "1.66.1",
     "happy-dom": "^15.11.7",
     "ipaddr.js": "^2.5.0",
     "typescript": "^7.0.2",
