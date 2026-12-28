@@ -1,9 +1,10 @@
+import {applyUnits,unitWordLimit,unitCharLimit} from './reading-units.js';
 const chinese = /[\u3400-\u9fff]/;
 const sectionHeading = /^(\d+)\.\s+(.+)$/;
 const sentenceSegmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
 export const MAX_WEEKLY_SOURCE_CHARACTERS = 500_000;
-const MAX_NARRATION_WORDS = 105;
-const MAX_NARRATION_CHARACTERS = 1000;
+const MAX_NARRATION_WORDS = unitWordLimit;
+const MAX_NARRATION_CHARACTERS = unitCharLimit;
 
 export function validateWeeklySource(raw) {
   if (raw.length > MAX_WEEKLY_SOURCE_CHARACTERS) {
@@ -166,7 +167,7 @@ export function parseWeeklySource(raw,options={}) {
     batch.push(spoken);
   }
   let previous=-1,offset=0;for(const p of paragraphs){if(p.blockIndex!==previous)offset=0;p.blockOffset=offset;previous=p.blockIndex;offset+=p.text.length+1;}
-  return { title, paragraphs, reader: { titleTranslation, blocks } };
+  return { title, paragraphs:applyUnits(paragraphs,options.units), reader: { titleTranslation, blocks } };
 }
 
 export async function weeklyHash(text) {

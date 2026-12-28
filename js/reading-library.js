@@ -11,6 +11,8 @@ export function persistReading() { localStorage.setItem(legacyKey, JSON.stringif
 export const readAnalysis=id=>get('study:'+id,db);
 export const storeAnalysis=(id,value)=>setMany([['study:'+id,value]],db);
 export const readAnalyses=ids=>getMany(ids.map(id=>'study:'+id),db);
+export const readPreview=key=>get('preview:'+key,db);
+export const savePreview=(key,value)=>setMany([['preview:'+key,value]],db);
 export function exclusiveHashes(articles,ids){
   const selected=new Set(ids),keep=new Set(articles.filter(a=>!selected.has(a.id)).flatMap(a=>a.hashes));
   return [...new Set(articles.filter(a=>selected.has(a.id)).flatMap(a=>a.hashes).filter(h=>!keep.has(h)))];
@@ -25,10 +27,16 @@ export async function addArticle(raw, filename = '',layout={}) {
   const prior = await get(metaKey, db);
   return saveStructure(raw,id,filename,layout,prior,false);
 }
-export async function addSourceArticle({raw,source}){
+export async function addSourceArticle({raw,source},units){
   const id=await weeklyHash(source.url),prior=await articleById(id);
   if(prior){await editArticle(id,{archived:false,opened:Date.now()});return prior;}
-  return saveStructure(raw,id,'',{titles:[]},{source,title:parseWeeklySource(raw,{titles:[]}).title,structureVersion:2},false);
+  return saveStructure(raw,id,'',{titles:[],units},{source,title:parseWeeklySource(raw,{titles:[]}).title,structureVersion:2},false);
+}
+export async function savePracticeEdition(book,units){
+  const id=await weeklyHash('locue-practice-v1:'+book.id),existing=await articleById(id);
+  if(existing){await editArticle(id,{archived:false,opened:Date.now()});return existing;}
+  return saveStructure(book.raw,id,'',{...book.layout,units},{source:book.source,editionOf:book.id,
+    title:book.title+' · 精读版',structureVersion:2},false);
 }
 async function saveStructure(raw,id,filename,requested,prior,opening) {
   const oldLayout={titles:[],...prior?.layout};
@@ -129,7 +137,9 @@ export async function removeArticle(articles, scope, keepText=false) {
   }
   try {
     persistReading();
-    await delMany([...(keepText?[]:ids.flatMap(id=>['meta:'+id,'text:'+id])),...exclusiveHashes(articles,ids).map(h=>'study:'+h)],db);
+    const exclusive=new Set(exclusiveHashes(articles,ids));
+    const previews=(await keys(db)).filter(k=>typeof k==='string'&&k.startsWith('preview:')&&exclusive.has(k.split(':')[2]));
+    await delMany([...(keepText?[]:ids.flatMap(id=>['meta:'+id,'text:'+id])),...[...exclusive].map(h=>'study:'+h),...previews],db);
   } catch(e) {
     for(const [g,k,v] of saved) state[g][k]=v;
     persistReading();

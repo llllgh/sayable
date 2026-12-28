@@ -9,6 +9,16 @@ vi.mock('idb-keyval', () => ({
   update: (k,fn) => records.set(k,fn(records.get(k))),
 }));
 const raw = '# Currents\n\nWarm water travels north.\n\nCold water sinks.';
+it('saves a separate stable practice edition without changing the enrolled source or old progress',async()=>{
+  const {addSourceArticle,savePracticeEdition,articleById,readingState,listArticles}=await import('../js/reading-library.js');
+  const a=await addSourceArticle({raw,source:{url:'https://example.com/currents',assets:[],extras:[]}});
+  const s=readingState();s.progress={[a.id]:{index:1,drafts:{note:'kept'}}};
+  const book=await articleById(a.id),plan={v:1,ends:[2]},copy=await savePracticeEdition(book,plan);
+  expect(copy).toMatchObject({editionOf:a.id,count:1,layout:{units:plan}});
+  expect((await savePracticeEdition(book,plan)).id).toBe(copy.id);
+  expect(await articleById(a.id)).toMatchObject({count:2,raw});
+  expect(s.progress).toEqual({[a.id]:{index:1,drafts:{note:'kept'}}});expect(await listArticles()).toHaveLength(2);
+});
 it('reopens a URL snapshot and drops annotations without deleting the source or reading position',async()=>{
   const {addSourceArticle,removeArticle,articleById,readingState}=await import('../js/reading-library.js');
   const source={url:'https://www.anthropic.com/research/example',assets:[],extras:[]};
